@@ -1,10 +1,10 @@
-import { loreRefBoard_enrichJournalPage, loreRefBoard_getJournalPages, loreRefBoard_resolveJournalRef } from "./journal-helpers.js";
+import { loreRefBoard_Dialog } from "./compat.js";
+import { loreRefBoard_bindSecrets, loreRefBoard_enrichJournalPage, loreRefBoard_getJournalPages, loreRefBoard_resolveJournalRef } from "./journal-helpers.js";
 import { loreRefBoard_loadTabs, loreRefBoard_saveTabs } from "./storage.js";
-import { _loreRefBoard_docTypeForExt, _loreRefBoard_isUrl, loreRefBoard_escapeHtml, loreRefBoard_normalizePath, loreRefBoard_pickDocFilePath, loreRefBoard_renderPdfTextLayer } from "./utils.js";
-
-const { DialogV2 } = foundry.applications.api;
+import { _loreRefBoard_docTypeForExt, _loreRefBoard_isUrl, loreRefBoard_bindDocLinks, loreRefBoard_cleanHtml, loreRefBoard_decodeName, loreRefBoard_escapeHtml, loreRefBoard_keepPdfPlace, loreRefBoard_keepScroll, loreRefBoard_loadLib, loreRefBoard_normalizePath, loreRefBoard_openPdf, loreRefBoard_pickDocFilePath, loreRefBoard_releaseFarPdfPage, loreRefBoard_renderPdfTextLayer, loreRefBoard_trackPdfPage, loreRefBoard_viewOf } from "./utils.js";
 
 async function loreRefBoard_setupDocumentTab(app, html, tab) {
+        const gen = app._renderGen;
         const pane = html.find("#lr-doc-pane")[0];
         if (!pane) return;
 
@@ -102,7 +102,7 @@ async function loreRefBoard_setupDocumentTab(app, html, tab) {
 
                 let chosenName;
                 try {
-                    chosenName = await DialogV2.wait({
+                    chosenName = await loreRefBoard_Dialog.wait({
                         window: { title: game.i18n.localize("lore-reference-board.Lore.NameEntryTitle") },
                         classes: ["lore-rb-dialog"],
                         content: `<form>
@@ -204,16 +204,18 @@ async function loreRefBoard_setupDocumentTab(app, html, tab) {
 
             // Render first page, type sorted
             const pages = loreRefBoard_getJournalPages(entry);
-            const firstPage = pages[0] ?? null;
+            const place = app.scrollPlace(`doc-${docRef}`);
+            let currentPageIndex = Math.max(0, pages.findIndex(p => p.id === place.page));
+            const shownPage = pages[currentPageIndex] ?? null;
             let enriched;
-            try { enriched = await loreRefBoard_enrichJournalPage(firstPage, entry); }
+            try { enriched = await loreRefBoard_enrichJournalPage(shownPage, entry); }
             catch { enriched = `<p style="color:#888;font-style:italic">${game.i18n.localize("lore-reference-board.DocumentTab.RenderFail")}</p>`; }
 
             const pageNavHtml = pages.length > 1 ? `
               <div class="lrt-doc-page-nav">
                 <i class="fas fa-book-open" style="color:#888;font-size:11px;flex-shrink:0"></i>
                 <select class="lrt-doc-page-sel" id="lrt-doc-psel-${tabId}">
-                  ${pages.map((p, i) => `<option value="${i}">${loreRefBoard_escapeHtml(p.name || `Page ${i + 1}`)}</option>`).join("")}
+                  ${pages.map((p, i) => `<option value="${i}"${i === currentPageIndex ? " selected" : ""}>${loreRefBoard_escapeHtml(p.name || `Page ${i + 1}`)}</option>`).join("")}
                 </select>
               </div>` : "";
 
@@ -230,6 +232,8 @@ async function loreRefBoard_setupDocumentTab(app, html, tab) {
               </div>
               ${pageNavHtml}
               <div class="lrt-doc-journal-content" id="lrt-doc-content-${tabId}">${enriched}</div>`;
+            loreRefBoard_bindSecrets(pane.querySelector(`#lrt-doc-content-${tabId}`), shownPage, entry);
+            loreRefBoard_keepScroll(pane.querySelector(`#lrt-doc-content-${tabId}`), place);
 
             pane.querySelector(`#lrt-doc-edit-${tabId}`)?.addEventListener("click", () => entry.sheet.render(true));
             pane.querySelector(`#lrt-doc-unlink-${tabId}`)?.addEventListener("click", async () => {
@@ -237,15 +241,17 @@ async function loreRefBoard_setupDocumentTab(app, html, tab) {
             });
 
             // enrichJournal Page switcher
-            let currentPageIndex = 0;
             pane.querySelector(`#lrt-doc-psel-${tabId}`)?.addEventListener("change", async ev => {
                 currentPageIndex = parseInt(ev.target.value) || 0;
                 const page = pages[currentPageIndex];
+                place.page = page.id;
                 let enriched2;
                 try { enriched2 = await loreRefBoard_enrichJournalPage(page, entry); }
                 catch { enriched2 = `<p style="color:#888;font-style:italic">${game.i18n.localize("lore-reference-board.DocumentTab.RenderFail")}</p>`; }
                 const contentEl = pane.querySelector(`#lrt-doc-content-${tabId}`);
-                if (contentEl) contentEl.innerHTML = enriched2;
+                if (!contentEl) return;
+                contentEl.innerHTML = enriched2;
+                loreRefBoard_bindSecrets(contentEl, page, entry);
             });
 
             // Update when any page in this journal changes
@@ -256,16 +262,19 @@ async function loreRefBoard_setupDocumentTab(app, html, tab) {
                 try { enriched3 = await loreRefBoard_enrichJournalPage(updatedPage, entry); }
                 catch { enriched3 = `<p style="color:#888;font-style:italic">${game.i18n.localize("lore-reference-board.DocumentTab.RenderFail")}</p>`; }
                 const contentEl = pane.querySelector(`#lrt-doc-content-${tabId}`);
-                if (contentEl) contentEl.innerHTML = enriched3;
+                if (!contentEl) return;
+                contentEl.innerHTML = enriched3;
+                loreRefBoard_bindSecrets(contentEl, updatedPage, entry);
             });
             // Clean up hook when board re-renders.
-            Hooks.once("renderLoreReferenceBoardApp", () => Hooks.off("updateJournalEntryPage", hookId));
+            app.onTeardown(() => Hooks.off("updateJournalEntryPage", hookId), gen);
             return;
         }
 
         // STATE 3: PDF canvas viewer with infinite scroll, TOC/thumbnail sidebar
         if (docType === "pdf") {
-            if (!globalThis.pdfjsLib) {
+            const pdfjs = await loreRefBoard_loadLib("pdf").catch(() => null);
+            if (!pdfjs) {
                 pane.innerHTML = `<div class="lrt-doc-not-found">
                     <i class="fas fa-exclamation-triangle lrt-doc-warn-icon"></i>
                     <p>${game.i18n.localize("lore-reference-board.DocumentTab.PdfMissing")}</p>
@@ -277,7 +286,7 @@ async function loreRefBoard_setupDocumentTab(app, html, tab) {
                 const resp = await fetch(docRef);
                 if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
                 const buf = await resp.arrayBuffer();
-                pdfDoc = await globalThis.pdfjsLib.getDocument({ data: buf }).promise;
+                pdfDoc = await loreRefBoard_openPdf(pdfjs, buf).promise;
             } catch {
                 pane.innerHTML = `<div class="lrt-doc-not-found">
                     <i class="fas fa-exclamation-triangle lrt-doc-warn-icon"></i>
@@ -293,6 +302,7 @@ async function loreRefBoard_setupDocumentTab(app, html, tab) {
                 return;
             }
 
+            app.onTeardown(() => pdfDoc.destroy(), gen);
             const totalPages = pdfDoc.numPages;
             const initPage = Math.max(1, Math.min(app._pdfInitPage ?? 1, totalPages));
             app._pdfInitPage = null;
@@ -343,13 +353,13 @@ async function loreRefBoard_setupDocumentTab(app, html, tab) {
 
             const placeholders = Array.from({ length: totalPages }, (_, i) => {
                 const n = i + 1;
-                return `<div class="lrb-pdf-page-ph" data-page="${n}" style="padding-bottom:${p1aspect}%"><span class="lrb-pdf-page-loading">Page ${n}</span></div>`;
+                return `<div class="lrb-pdf-page-ph" data-page="${n}" style="padding-bottom:${p1aspect}%"><span class="lrb-pdf-page-loading">${game.i18n.format("lore-reference-board.DocumentTab.PdfPage", { page: n })}</span></div>`;
             }).join("");
 
             pane.innerHTML = `
               <div class="lrt-doc-file-bar">
                 <i class="fas fa-file-pdf lrt-doc-file-icon"></i>
-                <span class="lrt-doc-file-name">${loreRefBoard_escapeHtml(docRef.split("/").pop())}</span>
+                <span class="lrt-doc-file-name">${loreRefBoard_escapeHtml(loreRefBoard_decodeName(docRef.split("/").pop()))}</span>
                 <button type="button" class="lrt-doc-btn lrt-doc-btn--unlink" id="lrt-doc-change-${tabId}">
                   <i class="fas fa-folder-open"></i> ${game.i18n.localize("lore-reference-board.DocumentTab.Change")}
                 </button>
@@ -361,7 +371,7 @@ async function loreRefBoard_setupDocumentTab(app, html, tab) {
                 <div class="lrb-pdf-sidebar" id="lrb-pdf-sb-${tabId}">${sidebarInner}</div>
                 <div class="lrb-pdf-main">
                   <div class="lrb-pdf-toolbar">
-                    <button class="lrb-pdf-sb-btn" id="lrb-pdf-sb-btn-${tabId}" title="${outline ? "Table of Contents" : "Thumbnails"}">
+                    <button class="lrb-pdf-sb-btn" id="lrb-pdf-sb-btn-${tabId}" title="${game.i18n.localize(outline ? "lore-reference-board.DocumentTab.PdfContents" : "lore-reference-board.DocumentTab.PdfThumbnails")}">
                       <i class="fas ${outline ? "fa-list-ul" : "fa-th-large"}"></i>
                     </button>
                     <div class="lrb-pdf-page-nav-wrap">
@@ -382,6 +392,7 @@ async function loreRefBoard_setupDocumentTab(app, html, tab) {
 
             const rendered = new Set();
             const rendering = new Set();
+            const near = new Set();
 
             async function lrb_renderPage(ph) {
                 const n = parseInt(ph.dataset.page);
@@ -393,7 +404,7 @@ async function loreRefBoard_setupDocumentTab(app, html, tab) {
                     const baseVp = page.getViewport({ scale: 1 });
                     const scale = vw / baseVp.width;
                     const viewport = page.getViewport({ scale });
-                    const dpr = window.devicePixelRatio || 1;
+                    const dpr = loreRefBoard_viewOf(scrollEl).devicePixelRatio || 1;
 
                     const canvas = document.createElement("canvas");
                     canvas.width = Math.round(viewport.width * dpr);
@@ -423,36 +434,28 @@ async function loreRefBoard_setupDocumentTab(app, html, tab) {
                     ph.innerHTML = "";
                     ph.appendChild(wrap);
                     rendered.add(n);
+                    loreRefBoard_releaseFarPdfPage(scrollEl, rendered, near, n, parseInt(pageInput.value) || n);
                     ph.dispatchEvent(new CustomEvent("lrb-pdf-page-rendered", { bubbles: true, detail: { page: n } }));
                 } catch (err) {
-                    console.warn("[lore-reference-board] PDF page render failed:", err);
+                    if (ph.isConnected) console.warn("[lore-reference-board] PDF page render failed:", err);
                 } finally {
                     rendering.delete(n);
                 }
             }
 
             // Lazy render with 500px lookahead
-            const renderObs = new IntersectionObserver(entries => {
+            const renderObs = new (loreRefBoard_viewOf(scrollEl).IntersectionObserver)(entries => {
                 for (const e of entries) {
+                    const n = parseInt(e.target.dataset.page);
+                    if (e.isIntersecting) near.add(n);
+                    else near.delete(n);
                     if (e.isIntersecting) lrb_renderPage(e.target).catch(() => {});
                 }
             }, { root: scrollEl, rootMargin: "500px 0px" });
             pageEls.forEach(el => renderObs.observe(el));
 
             // Track current page for input
-            const pageObs = new IntersectionObserver(entries => {
-                let best = null, bestR = 0;
-                for (const e of entries) {
-                    if (e.isIntersecting && e.intersectionRatio > bestR) {
-                        bestR = e.intersectionRatio;
-                        best = e.target;
-                    }
-                }
-                if (best && document.activeElement !== pageInput) {
-                    pageInput.value = best.dataset.page;
-                }
-            }, { root: scrollEl, threshold: [0.1, 0.5] });
-            pageEls.forEach(el => pageObs.observe(el));
+            const pageObs = loreRefBoard_trackPdfPage(scrollEl, pageEls, pageInput);
 
             // Scroll to page helper
             function lrb_scrollToPage(n) {
@@ -500,11 +503,12 @@ async function loreRefBoard_setupDocumentTab(app, html, tab) {
                 // Thumbnail sidebar
                 const thumbsEl = sbPanel.querySelector(`#lrb-pdf-thumbs-${tabId}`);
                 if (thumbsEl) {
+                    const thumbHeight = Math.round(80 * p1vp.height / p1vp.width) + 19;
                     thumbsEl.innerHTML = Array.from({ length: totalPages }, (_, i) =>
-                        `<div class="lrb-pdf-thumb-ph" data-page="${i + 1}"><span class="lrb-pdf-thumb-num">${i + 1}</span></div>`
+                        `<div class="lrb-pdf-thumb-ph" data-page="${i + 1}" style="min-height:${thumbHeight}px"><span class="lrb-pdf-thumb-num">${i + 1}</span></div>`
                     ).join("");
 
-                    const thumbObs = new IntersectionObserver(entries => {
+                    const thumbObs = new (loreRefBoard_viewOf(scrollEl).IntersectionObserver)(entries => {
                         for (const e of entries) {
                             if (!e.isIntersecting) continue;
                             const ph = e.target;
@@ -539,6 +543,7 @@ async function loreRefBoard_setupDocumentTab(app, html, tab) {
                         lrb_scrollToPage(parseInt(ph.dataset.page));
                     });
 
+                    let keepPlace = !!app.scrollPlace(`sidebar-${docRef}`).top;
                     // Sync active thumb with scroll
                     scrollEl.addEventListener("scroll", () => {
                         const st = scrollEl.scrollTop;
@@ -554,13 +559,17 @@ async function loreRefBoard_setupDocumentTab(app, html, tab) {
                         if (activePh && !activePh.classList.contains("lrb-pdf-thumb-ph--active")) {
                             thumbsEl.querySelectorAll(".lrb-pdf-thumb-ph--active").forEach(el => el.classList.remove("lrb-pdf-thumb-ph--active"));
                             activePh.classList.add("lrb-pdf-thumb-ph--active");
-                            activePh.scrollIntoView({ block: "nearest" });
+                            if (!keepPlace) activePh.scrollIntoView({ block: "nearest" });
+                            keepPlace = false;
                         }
                     }, { passive: true });
 
-                    Hooks.once("renderLoreReferenceBoardApp", () => thumbObs.disconnect());
+                    app.onTeardown(() => thumbObs.disconnect(), gen);
                 }
             }
+
+            loreRefBoard_keepPdfPlace(scrollEl, pageEls, app.scrollPlace(`doc-${docRef}`));
+            loreRefBoard_keepScroll(sbPanel.querySelector(".lrb-pdf-toc, .lrb-pdf-thumbs"), app.scrollPlace(`sidebar-${docRef}`));
 
             // render the jump point immediately instead of waiting for the lazy observer
             if (initPage > 1) {
@@ -581,10 +590,10 @@ async function loreRefBoard_setupDocumentTab(app, html, tab) {
             });
 
             // Clean up observers on re-render
-            Hooks.once("renderLoreReferenceBoardApp", () => {
+            app.onTeardown(() => {
                 renderObs.disconnect();
                 pageObs.disconnect();
-            });
+            }, gen);
             return;
         }
 
@@ -603,7 +612,7 @@ async function loreRefBoard_setupDocumentTab(app, html, tab) {
             pane.innerHTML = `
               <div class="lrt-doc-file-bar">
                 <i class="fas fa-file-alt lrt-doc-file-icon"></i>
-                <span class="lrt-doc-file-name">${loreRefBoard_escapeHtml(docRef.split("/").pop())}</span>
+                <span class="lrt-doc-file-name">${loreRefBoard_escapeHtml(loreRefBoard_decodeName(docRef.split("/").pop()))}</span>
                 <button type="button" class="lrt-doc-btn lrt-doc-btn--unlink" id="lrt-doc-change-${tabId}">
                   <i class="fas fa-folder-open"></i> ${game.i18n.localize("lore-reference-board.DocumentTab.Change")}
                 </button>
@@ -614,6 +623,7 @@ async function loreRefBoard_setupDocumentTab(app, html, tab) {
               <div class="lrt-doc-txt-wrapper">
                 <pre class="lrt-doc-txt-content">${loreRefBoard_escapeHtml(fileContent)}</pre>
               </div>`;
+            loreRefBoard_keepScroll(pane.querySelector(".lrt-doc-txt-wrapper"), app.scrollPlace(`doc-${docRef}`));
 
             pane.querySelector(`#lrt-doc-change-${tabId}`)?.addEventListener("click", async () => {
                 const picked = await loreRefBoard_pickDocFilePath(docRef);
@@ -633,7 +643,7 @@ async function loreRefBoard_setupDocumentTab(app, html, tab) {
             pane.innerHTML = `
               <div class="lrt-doc-file-bar">
                 <i class="fas fa-image lrt-doc-file-icon"></i>
-                <span class="lrt-doc-file-name">${loreRefBoard_escapeHtml(docRef.split("/").pop())}</span>
+                <span class="lrt-doc-file-name">${loreRefBoard_escapeHtml(loreRefBoard_decodeName(docRef.split("/").pop()))}</span>
                 <button type="button" class="lrt-doc-btn lrt-doc-btn--unlink" id="lrt-doc-change-${tabId}">
                   <i class="fas fa-folder-open"></i> ${game.i18n.localize("lore-reference-board.DocumentTab.Change")}
                 </button>
@@ -642,8 +652,9 @@ async function loreRefBoard_setupDocumentTab(app, html, tab) {
                 </button>
               </div>
               <div class="lrt-doc-image-wrapper">
-                <img class="lrt-doc-standalone-img" src="${loreRefBoard_escapeHtml(docRef)}" alt="${loreRefBoard_escapeHtml(docRef.split("/").pop())}" />
+                <img class="lrt-doc-standalone-img" src="${loreRefBoard_escapeHtml(docRef)}" alt="${loreRefBoard_escapeHtml(loreRefBoard_decodeName(docRef.split("/").pop()))}" />
               </div>`;
+            loreRefBoard_keepScroll(pane.querySelector(".lrt-doc-image-wrapper"), app.scrollPlace(`doc-${docRef}`));
 
             pane.querySelector(`#lrt-doc-change-${tabId}`)?.addEventListener("click", async () => {
                 const picked = await loreRefBoard_pickDocFilePath(docRef);
@@ -680,13 +691,13 @@ async function loreRefBoard_setupDocumentTab(app, html, tab) {
             }
 
             let htmlContent;
-            try { htmlContent = window.marked?.parse(mdText) ?? `<pre>${loreRefBoard_escapeHtml(mdText)}</pre>`; }
+            try { htmlContent = window.marked ? loreRefBoard_cleanHtml(window.marked.parse(mdText)) : `<pre>${loreRefBoard_escapeHtml(mdText)}</pre>`; }
             catch { htmlContent = `<pre>${loreRefBoard_escapeHtml(mdText)}</pre>`; }
 
             pane.innerHTML = `
               <div class="lrt-doc-file-bar">
                 <i class="fas fa-file-lines lrt-doc-file-icon"></i>
-                <span class="lrt-doc-file-name">${loreRefBoard_escapeHtml(docRef.split("/").pop())}</span>
+                <span class="lrt-doc-file-name">${loreRefBoard_escapeHtml(loreRefBoard_decodeName(docRef.split("/").pop()))}</span>
                 <button type="button" class="lrt-doc-btn lrt-doc-btn--unlink" id="lrt-doc-change-${tabId}">
                   <i class="fas fa-folder-open"></i> ${game.i18n.localize("lore-reference-board.DocumentTab.Change")}
                 </button>
@@ -695,6 +706,8 @@ async function loreRefBoard_setupDocumentTab(app, html, tab) {
                 </button>
               </div>
               <div class="lrt-doc-journal-content lrt-doc-md-content">${htmlContent}</div>`;
+            loreRefBoard_bindDocLinks(pane.querySelector(".lrt-doc-md-content"));
+            loreRefBoard_keepScroll(pane.querySelector(".lrt-doc-md-content"), app.scrollPlace(`doc-${docRef}`));
 
             pane.querySelector(`#lrt-doc-change-${tabId}`)?.addEventListener("click", async () => {
                 const picked = await loreRefBoard_pickDocFilePath(docRef);
@@ -735,7 +748,7 @@ async function loreRefBoard_setupDocumentTab(app, html, tab) {
             pane.innerHTML = `
               <div class="lrt-doc-file-bar">
                 <i class="fas fa-code lrt-doc-file-icon"></i>
-                <span class="lrt-doc-file-name">${loreRefBoard_escapeHtml(docRef.split("/").pop())}</span>
+                <span class="lrt-doc-file-name">${loreRefBoard_escapeHtml(loreRefBoard_decodeName(docRef.split("/").pop()))}</span>
                 <button type="button" class="lrt-doc-btn lrt-doc-btn--unlink" id="lrt-doc-change-${tabId}">
                   <i class="fas fa-folder-open"></i> ${game.i18n.localize("lore-reference-board.DocumentTab.Change")}
                 </button>
@@ -744,10 +757,10 @@ async function loreRefBoard_setupDocumentTab(app, html, tab) {
                 </button>
               </div>
               <div class="lrt-doc-pdf-wrapper">
-                <iframe class="lrt-doc-pdf-frame" src="${blobUrl}" title="${loreRefBoard_escapeHtml(docRef.split("/").pop())}"></iframe>
+                <iframe class="lrt-doc-pdf-frame" sandbox="allow-scripts allow-forms allow-popups allow-popups-to-escape-sandbox" src="${blobUrl}" title="${loreRefBoard_escapeHtml(loreRefBoard_decodeName(docRef.split("/").pop()))}"></iframe>
               </div>`;
 
-            Hooks.once("renderLoreReferenceBoardApp", () => { if (blobUrl) URL.revokeObjectURL(blobUrl); });
+            app.onTeardown(() => { if (blobUrl) URL.revokeObjectURL(blobUrl); }, gen);
 
             pane.querySelector(`#lrt-doc-change-${tabId}`)?.addEventListener("click", async () => {
                 const picked = await loreRefBoard_pickDocFilePath(docRef);
@@ -770,9 +783,10 @@ async function loreRefBoard_setupDocumentTab(app, html, tab) {
                 const resp = await fetch(docRef);
                 if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
                 const arrayBuffer = await resp.arrayBuffer();
-                if (!window.mammoth) throw new Error(game.i18n.localize("lore-reference-board.DocumentTab.MammothMissing"));
-                const result = await window.mammoth.convertToHtml({ arrayBuffer });
-                htmlContent = result.value || `<p style="color:#888;font-style:italic">${game.i18n.localize("lore-reference-board.DocumentTab.DocEmpty")}</p>`;
+                const mammoth = await loreRefBoard_loadLib("mammoth").catch(() => null);
+                if (!mammoth) throw new Error(game.i18n.localize("lore-reference-board.DocumentTab.MammothMissing"));
+                const result = await mammoth.convertToHtml({ arrayBuffer });
+                htmlContent = loreRefBoard_cleanHtml(result.value) || `<p style="color:#888;font-style:italic">${game.i18n.localize("lore-reference-board.DocumentTab.DocEmpty")}</p>`;
             } catch (err) {
                 const msg = err?.message ?? game.i18n.localize("lore-reference-board.DocumentTab.LoadFail");
                 pane.innerHTML = `<div class="lrt-doc-not-found">
@@ -791,7 +805,7 @@ async function loreRefBoard_setupDocumentTab(app, html, tab) {
             pane.innerHTML = `
               <div class="lrt-doc-file-bar">
                 <i class="fas fa-file-word lrt-doc-file-icon"></i>
-                <span class="lrt-doc-file-name">${loreRefBoard_escapeHtml(docRef.split("/").pop())}</span>
+                <span class="lrt-doc-file-name">${loreRefBoard_escapeHtml(loreRefBoard_decodeName(docRef.split("/").pop()))}</span>
                 <button type="button" class="lrt-doc-btn lrt-doc-btn--unlink" id="lrt-doc-change-${tabId}">
                   <i class="fas fa-folder-open"></i> ${game.i18n.localize("lore-reference-board.DocumentTab.Change")}
                 </button>
@@ -800,6 +814,8 @@ async function loreRefBoard_setupDocumentTab(app, html, tab) {
                 </button>
               </div>
               <div class="lrt-doc-journal-content lrt-doc-docx-content">${htmlContent}</div>`;
+            loreRefBoard_bindDocLinks(pane.querySelector(".lrt-doc-docx-content"));
+            loreRefBoard_keepScroll(pane.querySelector(".lrt-doc-docx-content"), app.scrollPlace(`doc-${docRef}`));
 
             pane.querySelector(`#lrt-doc-change-${tabId}`)?.addEventListener("click", async () => {
                 const picked = await loreRefBoard_pickDocFilePath(docRef);
@@ -817,6 +833,10 @@ async function loreRefBoard_setupDocumentTab(app, html, tab) {
         // STATE 9: Web URL,  iframe
         if (docType === "url") {
             const shortUrl = docRef.length > 60 ? docRef.slice(0, 57) + "..." : docRef;
+            // a same-origin page has access to the GM's session
+            let ownServer;
+            try { ownServer = new URL(docRef, window.location.href).origin === window.location.origin; }
+            catch { ownServer = true; }
             pane.innerHTML = `
               <div class="lrt-doc-file-bar">
                 <i class="fas fa-globe lrt-doc-file-icon"></i>
@@ -829,7 +849,7 @@ async function loreRefBoard_setupDocumentTab(app, html, tab) {
                   <i class="fas fa-times"></i> ${game.i18n.localize("lore-reference-board.DocumentTab.Remove")}
                 </button>
               </div>
-              <iframe class="lrt-doc-url-frame" src="${loreRefBoard_escapeHtml(docRef)}"
+              <iframe class="lrt-doc-url-frame" ${ownServer ? `sandbox="allow-scripts allow-forms allow-popups allow-popups-to-escape-sandbox"` : ""} src="${loreRefBoard_escapeHtml(docRef)}"
                       title="${loreRefBoard_escapeHtml(docRef)}"></iframe>`;
 
             pane.querySelector(`#lrt-doc-openurl-${tabId}`)?.addEventListener("click", () => {

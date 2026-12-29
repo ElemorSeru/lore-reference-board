@@ -1,3 +1,4 @@
+import { loreRefBoard_Dialog, loreRefBoard_isMove } from "./compat.js";
 import { loreRefBoard_setupFactionTab } from "./faction-canvas.js";
 import { loreRefBoard_applyTabRowLimit, loreRefBoard_bindLayerBar, loreRefBoard_bindNewTab, loreRefBoard_bindSceneBar, loreRefBoard_bindTabSettings, loreRefBoard_bindTabStrip, loreRefBoard_bindToolbar, loreRefBoard_restoreWindowPos } from "./lrb-app-shell.js";
 import { loreRefBoard_addDocumentTabDialog, loreRefBoard_addFactionTabDialog, loreRefBoard_addImageTabDialog, loreRefBoard_addReferenceTabDialog, loreRefBoard_addTabDialog, loreRefBoard_addTabTypeDialog, loreRefBoard_addThreadsTabDialog, loreRefBoard_documentTabSettingsDialog, loreRefBoard_factionTabSettingsDialog, loreRefBoard_finishAddTab, loreRefBoard_referenceTabSettingsDialog, loreRefBoard_tabSettingsDialog, loreRefBoard_threadsTabSettingsDialog, loreRefBoard_typeButtonsHtml } from "./lrb-tab-dialogs.js";
@@ -5,14 +6,14 @@ import { loreRefBoard_setupDocumentTab } from "./lrb-tab-document.js";
 import { loreRefBoard_buildPinElement, loreRefBoard_pinDialog, loreRefBoard_renderPins, loreRefBoard_setupImageTab } from "./lrb-tab-image.js";
 import { loreRefBoard_setupReferenceTab } from "./lrb-tab-reference.js";
 import { loreRefBoard_setupThreadsTab } from "./lrb-tab-threads.js";
-import { loreRefBoard_MODULE_SCOPE } from "./module-init.js";
+import { loreRefBoard_MODULE_ICON, loreRefBoard_MODULE_SCOPE } from "./module-init.js";
 import { loreRefBoard_LAYER_ALL, loreRefBoard_adoptOrphanPins, loreRefBoard_ensureTabLayers, loreRefBoard_resolveActiveLayerId } from "./pin-layers.js";
 import { loreRefBoard_sceneFrozenDims } from "./scene-source.js";
 import { loreRefBoard_setupSearchPanel } from "./search.js";
-import { loreRefBoard_loadCastDataMap, loreRefBoard_loadTabs, loreRefBoard_saveTabs } from "./storage.js";
-import { loreRefBoard_escapeHtml } from "./utils.js";
+import { loreRefBoard_loadCastDataMap, loreRefBoard_loadTabs, loreRefBoard_saveTabs, loreRefBoard_stripSeen, loreRefBoard_tabSeen } from "./storage.js";
+import { loreRefBoard_escapeHtml, loreRefBoard_loadLib, loreRefBoard_loadPanzoomInto } from "./utils.js";
 
-var { ApplicationV2, HandlebarsApplicationMixin, DialogV2 } = foundry.applications.api;
+var { ApplicationV2, HandlebarsApplicationMixin } = foundry.applications.api;
 
 class LoreRefBoardApp extends HandlebarsApplicationMixin(ApplicationV2) {
     constructor(options = {}) {
@@ -23,10 +24,15 @@ class LoreRefBoardApp extends HandlebarsApplicationMixin(ApplicationV2) {
         this._mapResizeObs = null;
         this._htmlRef = null;
         this._maximized = false;
+        this._teardown = [];
+        this._renderGen = 0;
 
         this.activeTab = null;
         this._imgNaturalW = 0;
         this._imgNaturalH = 0;
+        this._imgNaturalTab = null;
+        this._places = null;
+        this._stripPlace = {};
         this._skipPosSave = false;
         this._positionRestored = false;
 
@@ -53,16 +59,19 @@ class LoreRefBoardApp extends HandlebarsApplicationMixin(ApplicationV2) {
             relFirst: null,
             standingPanelOpen: false,
             uuidOk: null,
+            circles: null,
             circleGeom: null,
             relLines: null,
+            focus: null,
+            fitWatch: null,
         };
     }
 
 
     static DEFAULT_OPTIONS = {
         id: "lore-reference-board",
-        classes: ["lore-reference-board"],
-        window: { title: "lore-reference-board.App.Title", resizable: true },
+        classes: ["lore-reference-board", "lore-rb-window", "themed", "theme-dark"],
+        window: { title: "lore-reference-board.App.Title", icon: loreRefBoard_MODULE_ICON, resizable: true },
         position: { width: 1020, height: 680 },
     };
 
@@ -73,6 +82,7 @@ class LoreRefBoardApp extends HandlebarsApplicationMixin(ApplicationV2) {
     get title() { return game.i18n.localize("lore-reference-board.App.Title"); }
 
     async _prepareContext(options) {
+        await Promise.all(["panzoom", "marked"].map(name => loreRefBoard_loadLib(name).catch(() => null)));
         const tabs = await loreRefBoard_loadTabs();
         const hasCastEntries = Object.keys(await loreRefBoard_loadCastDataMap()).length > 0;
 
@@ -87,6 +97,8 @@ class LoreRefBoardApp extends HandlebarsApplicationMixin(ApplicationV2) {
             this.activeTab = null;
             this._cachedActiveTabImg = "";
             this._cachedCurrentTab = null;
+            this._tabSeen = loreRefBoard_tabSeen(null);
+            this._stripSeen = loreRefBoard_stripSeen(tabs);
             this.placingPin = false;
             this.reorderMode = false;
 
@@ -116,6 +128,8 @@ class LoreRefBoardApp extends HandlebarsApplicationMixin(ApplicationV2) {
 
         this._cachedActiveTabImg = currentTab?.img ?? "";
         this._cachedCurrentTab = currentTab;
+        this._tabSeen = loreRefBoard_tabSeen(currentTab);
+        this._stripSeen = loreRefBoard_stripSeen(tabs);
 
         const pinnedTabs = tabs.filter(t => t.pinned);
         const unpinnedTabs = tabs.filter(t => !t.pinned);
@@ -241,7 +255,41 @@ class LoreRefBoardApp extends HandlebarsApplicationMixin(ApplicationV2) {
         return loreRefBoard_referenceTabSettingsDialog(this, tab);
     }
 
+    _runTeardown() {
+        this._renderGen++;
+        for (const fn of this._teardown.splice(0).reverse()) {
+            try { fn(); } catch (err) { console.warn("[lore-reference-board] tab cleanup failed", err); }
+        }
+    }
+
+    scrollPlace(key) {
+        if (this._places?.tab !== this.activeTab) this._places = { tab: this.activeTab, at: {} };
+        return this._places.at[key] ??= {};
+    }
+
+    onTeardown(fn, gen) {
+        if (gen !== this._renderGen) fn();
+        else this._teardown.push(fn);
+    }
+
+    _onDetach(from, to) {
+        super._onDetach?.(from, to);
+        this._afterMove(to);
+    }
+
+    _onAttach(from, to) {
+        super._onAttach?.(from, to);
+        this._afterMove(to);
+    }
+
+    async _afterMove(to) {
+        await loreRefBoard_loadPanzoomInto(to?.defaultView).catch(() => null);
+        if (this.rendered) await this.render();
+    }
+
     async _onRender(context, options) {
+        if (loreRefBoard_isMove(options)) return;
+        this._runTeardown();
         const html = $(this.element);
         this._htmlRef = html;
         loreRefBoard_restoreWindowPos(this);
@@ -327,7 +375,7 @@ class LoreRefBoardApp extends HandlebarsApplicationMixin(ApplicationV2) {
             </div>
           </form>`;
 
-        const result = await DialogV2.wait({
+        const result = await loreRefBoard_Dialog.wait({
             window: { title: L("DealTitle") },
             classes: ["lore-rb-dialog"],
             position: { width: 340 },
@@ -370,20 +418,32 @@ class LoreRefBoardApp extends HandlebarsApplicationMixin(ApplicationV2) {
 
 
     async close(options) {
-        if (!this._skipPosSave) {
-        const pos = this.position;
-        if (pos?.width && pos?.height) {
-            try {
-                await game.settings.set(loreRefBoard_MODULE_SCOPE, "windowPos", {
-                    left: pos.left,
-                    top: pos.top,
-                    width: pos.width,
-                    height: pos.height,
-                });
-            } catch { }
-        }
-        }
-        return super.close(options);
+        if (this._closing) return this._closing;
+        if (game.loreReferenceBoardAppInstance === this) game.loreReferenceBoardAppInstance = null;
+        const run = (async () => {
+            this._runTeardown();
+            if (!this._skipPosSave && !this.window?.windowId) {
+            const pos = this.position;
+            if (pos?.width && pos?.height) {
+                try {
+                    await game.settings.set(loreRefBoard_MODULE_SCOPE, "windowPos", {
+                        left: pos.left,
+                        top: pos.top,
+                        width: pos.width,
+                        height: pos.height,
+                    });
+                } catch { }
+            }
+            }
+            return super.close(options);
+        })();
+        this._closing = run;
+        LoreRefBoardApp.closing = run;
+        run.catch(() => {}).finally(() => {
+            this._closing = null;
+            if (LoreRefBoardApp.closing === run) LoreRefBoardApp.closing = null;
+        });
+        return run;
     }
 }
 

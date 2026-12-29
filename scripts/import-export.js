@@ -1,13 +1,12 @@
-import { loreRefBoard_filePickerImpl } from "./compat.js";
+import { loreRefBoard_Dialog, loreRefBoard_byId, loreRefBoard_filePickerImpl, loreRefBoard_openPicker } from "./compat.js";
 import { loreRefBoard_resolveJournalRef } from "./journal-helpers.js";
 import { loreRefBoard_DEFAULT_RELATIONSHIP_TYPES, loreRefBoard_DEFAULT_STANDING_TIERS, loreRefBoard_MODULE_SCOPE } from "./module-init.js";
-import { _loreRefBoard_flushPins, _loreRefBoard_getSetting, loreRefBoard_loadTabs, loreRefBoard_saveFactionStandingTiers, loreRefBoard_saveRelationshipTypes, loreRefBoard_saveTabs, loreRefBoard_setCastDataMap, loreRefBoard_setCastLinksMap, loreRefBoard_setFactionDataMap, loreRefBoard_setImageJournalMap, loreRefBoard_setImageLoreMap, loreRefBoard_setPinsMap, loreRefBoard_setThreadsDataMap } from "./storage.js";
+import { _loreRefBoard_flushPins, _loreRefBoard_getSetting, loreRefBoard_loadTabs, loreRefBoard_pruneImageLinks, loreRefBoard_saveFactionStandingTiers, loreRefBoard_saveRelationshipTypes, loreRefBoard_saveTabs, loreRefBoard_setCastDataMap, loreRefBoard_setCastLinksMap, loreRefBoard_setFactionDataMap, loreRefBoard_setImageJournalMap, loreRefBoard_setImageLoreMap, loreRefBoard_setPinsMap, loreRefBoard_setSwitchboardData, loreRefBoard_setThreadsDataMap } from "./storage.js";
 import { loreRefBoard_normalizeImageTabLayers } from "./pin-layers.js";
 import { loreRefBoard_resolveScene } from "./scene-source.js";
-import { _loreRefBoard_isUrl, loreRefBoard_afterDialogRender, loreRefBoard_escapeHtml } from "./utils.js";
+import { loreRefBoard_sbPackLabel, loreRefBoard_sbPackRef } from "./switchboard-packs.js";
+import { _loreRefBoard_isUrl, loreRefBoard_afterDialogRender, loreRefBoard_decodeName, loreRefBoard_escapeHtml } from "./utils.js";
 import { loreRefBoard_enhanceSelect } from "./dropdown.js";
-
-var { DialogV2 } = foundry.applications.api;
 
 async function _loreRefBoard_export() {
     // Flush any pending debounced pin write so the export captures the latest data.
@@ -25,6 +24,10 @@ async function _loreRefBoard_export() {
         threadsData: _loreRefBoard_getSetting("threadsData", {}),
         castData: _loreRefBoard_getSetting("castData", {}),
         castLinks: _loreRefBoard_getSetting("castLinks", {}),
+        switchboardMaps: _loreRefBoard_getSetting("switchboardMaps", {}),
+        switchboardPins: _loreRefBoard_getSetting("switchboardPins", {}),
+        switchboardImages: _loreRefBoard_getSetting("switchboardImages", {}),
+        imageActors: _loreRefBoard_getSetting("imageActors", {}),
         relationshipTypes: _loreRefBoard_getSetting("relationshipTypes", loreRefBoard_DEFAULT_RELATIONSHIP_TYPES),
         factionStandingTiers: _loreRefBoard_getSetting("factionStandingTiers", loreRefBoard_DEFAULT_STANDING_TIERS),
     };
@@ -96,18 +99,90 @@ async function _loreRefBoard_enrichExportNames(d) {
             }
         }
     }
+    for (const list of _loreRefBoard_switchboardLists(d)) {
+        for (const button of list) {
+            const n = await docName(button?.uuid);
+            if (n) button.name = n;
+            const pack = loreRefBoard_sbPackRef(button)?.pack?.title;
+            if (pack) button.pack = pack;
+        }
+    }
+    for (const bySrc of Object.values(_loreRefBoard_plainMap(d.imageActors))) {
+        for (const [src, link] of Object.entries(_loreRefBoard_plainMap(bySrc))) {
+            const uuid = typeof link === "string" ? link : link?.uuid;
+            if (!uuid) continue;
+            bySrc[src] = { uuid, name: (await docName(uuid)) ?? link?.name ?? "" };
+        }
+    }
+    // older versions still need imageJournals in its original format
+    const imageJournalNames = {};
+    for (const [pinId, bySrc] of Object.entries(_loreRefBoard_plainMap(d.imageJournals))) {
+        for (const [src, ref] of Object.entries(_loreRefBoard_plainMap(bySrc))) {
+            const n = await journalName(ref);
+            if (n) (imageJournalNames[pinId] ??= {})[src] = n;
+        }
+    }
+    d.imageJournalNames = imageJournalNames;
+}
+
+function _loreRefBoard_plainMap(value) {
+    return (value && typeof value === "object" && !Array.isArray(value)) ? value : {};
+}
+
+function _loreRefBoard_switchboardLists(d) {
+    const lists = [...Object.values(_loreRefBoard_plainMap(d.switchboardMaps)), ...Object.values(_loreRefBoard_plainMap(d.switchboardPins))];
+    for (const bySrc of Object.values(_loreRefBoard_plainMap(d.switchboardImages))) lists.push(...Object.values(_loreRefBoard_plainMap(bySrc)));
+    return lists.filter(Array.isArray);
+}
+
+const _loreRefBoard_IMPORT_ID = /^[\w.:-]{1,300}$/;
+const _loreRefBoard_IMPORT_COLOR = /^#[0-9a-f]{3,8}$/i;
+const _loreRefBoard_IMPORT_ICON = /^(fa[\w-]*( [\w-]+)+|(icons\/svg|modules\/lore-reference-board\/assets\/ui-icons)\/[\w-]+\.svg)$/;
+const _loreRefBoard_IMPORT_ID_MAPS = new Set(["pins", "imageJournals", "imageJournalNames", "castLinks", "factionBoardData", "threadsData", "castData", "switchboardMaps", "switchboardPins", "switchboardImages", "imageActors"]);
+const _loreRefBoard_IMPORT_NUMBERS = new Set(["x", "y", "r", "xPct", "yPct", "row", "col", "rowSpan", "colSpan", "rows"]);
+const _loreRefBoard_IMPORT_COUNTS = new Set(["rating", "max", "min", "current", "at", "sort"]);
+
+// stored ids, colors, and pin icons become HTML
+function _loreRefBoard_importProblems(payload) {
+    const problems = [];
+    const blank = v => v === null || v === undefined || v === "";
+    const idOk = v => blank(v) || (Array.isArray(v) ? v.every(idOk) : typeof v === "object" || _loreRefBoard_IMPORT_ID.test(String(v)));
+    const numberOk = (v, most = 1e6) => blank(v) || typeof v === "object" || (typeof v !== "boolean" && Number.isFinite(Number(v)) && Math.abs(Number(v)) <= most);
+    const walk = (value, path, depth) => {
+        if (!value || typeof value !== "object" || problems.length >= 10) return;
+        if (depth > 30) { problems.push(path); return; }
+        const list = Array.isArray(value);
+        if (!list && value.docType === "url" && !_loreRefBoard_isUrl(value.docRef)) problems.push(`${path}.docRef`);
+        for (const [key, v] of Object.entries(value)) {
+            const at = list ? `${path}[${key}]` : path ? `${path}.${key}` : key;
+            let ok = true;
+            if (list) ok = true;
+            else if (_loreRefBoard_IMPORT_ID_MAPS.has(path)) ok = _loreRefBoard_IMPORT_ID.test(key);
+            else if (key === "id" || /Ids?$/.test(key) || ((key === "from" || key === "to") && "typeId" in value)) ok = idOk(v);
+            else if (key === "color" || key.endsWith("Color")) ok = blank(v) || (typeof v === "string" && _loreRefBoard_IMPORT_COLOR.test(v));
+            else if (key === "icon" && path.startsWith("pins.")) ok = blank(v) || (typeof v === "string" && _loreRefBoard_IMPORT_ICON.test(v));
+            else if (_loreRefBoard_IMPORT_NUMBERS.has(key)) ok = numberOk(v);
+            else if (_loreRefBoard_IMPORT_COUNTS.has(key)) ok = numberOk(v, Number.MAX_SAFE_INTEGER);
+            if (!ok) problems.push(at);
+            walk(v, at, depth + 1);
+        }
+    };
+    walk(payload, "", 0);
+    return problems;
 }
 
 // Opens the OS file picker
 async function _loreRefBoard_import() {
     const importData = await _loreRefBoard_pickAndParseFile();
     if (!importData) return;
+    loreRefBoard_pruneImageLinks(importData);
 
     const proceed = await _loreRefBoard_validateImportLinks(importData);
     if (!proceed) return;
 
+    // DialogV2 returns the action name for Cancel too
     const mode = await _loreRefBoard_askImportMode();
-    if (!mode) return;
+    if (mode !== "merge" && mode !== "replace") return;
 
     if (mode === "replace") {
         await _loreRefBoard_applyReplace(importData);
@@ -117,7 +192,7 @@ async function _loreRefBoard_import() {
 
     // Ensure every imported image tab carries at least one layer and no orphans
     for (const t of await loreRefBoard_loadTabs()) {
-        if (t.type === "image") await loreRefBoard_normalizeImageTabLayers(t.id);
+        if ((t.type ?? "image") === "image") await loreRefBoard_normalizeImageTabLayers(t.id);
     }
 
     // Refresh the board window if it is already open.
@@ -134,10 +209,17 @@ function _loreRefBoard_pickAndParseFile() {
         input.type = "file";
         input.accept = ".json,application/json";
         let settled = false;
-
+        let focusTimer = null;
+        const onFocus = () => {
+            focusTimer = setTimeout(() => {
+                if (!input.files?.length) done(null);
+            }, 400);
+        };
         const done = (value) => {
             if (settled) return;
             settled = true;
+            clearTimeout(focusTimer);
+            window.removeEventListener("focus", onFocus);
             resolve(value);
         };
 
@@ -158,15 +240,33 @@ function _loreRefBoard_pickAndParseFile() {
                 done(null); return;
             }
 
+            const problems = _loreRefBoard_importProblems(parsed);
+            if (problems.length) {
+                console.warn("[lore-reference-board] import refused, these entries aren't board data:", problems);
+                ui.notifications.error(game.i18n.localize("lore-reference-board.ImportExport.InvalidFile"));
+                done(null); return;
+            }
+
             done(parsed);
         });
 
-        window.addEventListener("focus", () => {
-            setTimeout(() => done(null), 400);
-        }, { once: true });
+        input.addEventListener("cancel", () => done(null), { once: true });
+        window.addEventListener("focus", onFocus, { once: true });
 
         input.click();
     });
+}
+
+function _loreRefBoard_moveKey(map, from, to) {
+    if (!map || typeof map !== "object" || !(from in map) || from === to) return true;
+    if (to in map) {
+        if (!foundry.utils.objectsEqual({ v: map[to] }, { v: map[from] })) return false;
+        delete map[from];
+        return true;
+    }
+    map[to] = map[from];
+    delete map[from];
+    return true;
 }
 
 // Validates every payload link
@@ -180,10 +280,14 @@ async function _loreRefBoard_validateImportLinks(d) {
         return folder?.name ?? "";
     };
 
-    const fileOk = async (p) => {
-        if (!p || _loreRefBoard_isUrl(p)) return true;
-        try { return (await fetch(p, { method: "HEAD" })).ok; } catch { return false; }
+    const seen = new Map();
+    const fileOk = (p) => {
+        if (!p || _loreRefBoard_isUrl(p)) return Promise.resolve(true);
+        if (!seen.has(p)) seen.set(p, fetch(p, { method: "HEAD" }).then(res => res.ok, () => false));
+        return seen.get(p);
     };
+    const gallery = Object.values(d.pins ?? {}).flat().flatMap(pin => pin?.gallery?.folders ?? []).flatMap(folder => folder?.images ?? []).filter(Boolean);
+    for (let i = 0; i < gallery.length; i += 20) await Promise.all(gallery.slice(i, i + 20).map(fileOk));
     const folderOk = async (p) => {
         if (!p) return true;
         const FP = loreRefBoard_filePickerImpl();
@@ -199,6 +303,7 @@ async function _loreRefBoard_validateImportLinks(d) {
     const journalOk = async (ref) => !ref || !!(await loreRefBoard_resolveJournalRef(ref));
 
     const broken = [];
+    const clashes = [];
     let total = 0;
     const check = async (ok, kind, where, ref, opts = {}) => {
         total++;
@@ -212,11 +317,14 @@ async function _loreRefBoard_validateImportLinks(d) {
                 docType: opts.docType ?? null,
                 apply: opts.apply ?? null,
                 precomputed: opts.precomputed ?? null,
+                more: opts.more ?? null,
+                worldOnly: !!opts.worldOnly,
             });
         }
     };
 
     const tabs = Array.isArray(d.tabs) ? d.tabs : [];
+    for (const tab of tabs) if (tab && !tab.type) tab.type = "image";
     const tabName = t => t?.name ?? t?.id ?? "?";
 
     for (const tab of tabs) {
@@ -287,6 +395,22 @@ async function _loreRefBoard_validateImportLinks(d) {
                     await check(folderOk(folder.path), "LinkGallery", pinName, folder.path,
                         { type: "folder", apply: v => { folder.path = v; } });
                 }
+                const images = Array.isArray(folder?.images) ? folder.images : [];
+                for (let i = 0; i < images.length; i++) {
+                    const src = images[i];
+                    if (!src) continue;
+                    await check(fileOk(src), "LinkGalleryImage", pinName, src, { type: "file", apply: v => {
+                        images[i] = v;
+                        const moved = [
+                            _loreRefBoard_moveKey(d.imageJournals?.[pin.id], src, v),
+                            _loreRefBoard_moveKey(d["image-lore"], src, v),
+                            _loreRefBoard_moveKey(d.castLinks?.[pin.id], src, v),
+                            _loreRefBoard_moveKey(d.switchboardImages?.[pin.id], src, v),
+                            _loreRefBoard_moveKey(d.imageActors?.[pin.id], src, v)
+                        ];
+                        if (moved.includes(false)) clashes.push(loreRefBoard_decodeName(String(v).split("/").pop()));
+                    } });
+                }
             }
             for (const row of (Array.isArray(pin?.threads?.rows) ? pin.threads.rows : [])) {
                 for (const link of (Array.isArray(row?.links) ? row.links : [])) {
@@ -300,11 +424,12 @@ async function _loreRefBoard_validateImportLinks(d) {
     }
 
     const imageJournals = (d.imageJournals && typeof d.imageJournals === "object") ? d.imageJournals : {};
-    for (const pinMap of Object.values(imageJournals)) {
+    const imageJournalNames = _loreRefBoard_plainMap(d.imageJournalNames);
+    for (const [pinId, pinMap] of Object.entries(imageJournals)) {
         for (const [src, journalId] of Object.entries(pinMap ?? {})) {
             if (journalId) {
-                await check(journalOk(journalId), "LinkPinImage", src.split("/").pop(), journalId,
-                    { type: "journal", apply: v => { pinMap[src] = v; } });
+                await check(journalOk(journalId), "LinkPinImage", loreRefBoard_decodeName(src.split("/").pop()), journalId,
+                    { label: _loreRefBoard_plainMap(imageJournalNames[pinId])[src], type: "journal", apply: v => { pinMap[src] = v; } });
             }
         }
     }
@@ -318,6 +443,58 @@ async function _loreRefBoard_validateImportLinks(d) {
                         { label: link.label, type: "journal", apply: (v, n) => { link.uuid = v; if (n) link.label = n; } });
                 }
             }
+        }
+    }
+
+    const tabNames = new Map(tabs.map(t => [t?.id, tabName(t)]));
+    const pinNames = new Map(Object.values(pinsByTab).flat().map(p => [p?.id, p?.title || "?"]));
+    const picName = src => loreRefBoard_decodeName(String(src).split("/").pop());
+    // a compendium's sounds aren't indexed so look inside the playlist the link named
+    const packSounds = async button => {
+        const ref = loreRefBoard_sbPackRef(button);
+        const out = [];
+        for (const pack of (ref?.id ? game.packs ?? [] : [])) {
+            if (pack.documentName !== "Playlist" || !pack.index.has(ref.id)) continue;
+            let playlist = null;
+            try { playlist = await pack.getDocument(ref.id); } catch { playlist = null; }
+            for (const sound of playlist?.sounds ?? []) {
+                if (sound.id !== ref.soundId && sound.name !== button.name) continue;
+                out.push({ value: sound.uuid, name: sound.name, folder: pack.title ?? pack.metadata?.label ?? "", source: "pack", packId: pack.collection, packFolder: packFolder(pack) });
+            }
+        }
+        return out;
+    };
+    const checkButtons = async (list, where) => {
+        for (const button of (Array.isArray(list) ? list : [])) {
+            if (!button?.uuid || typeof button.uuid !== "string") continue;
+            const ok = await docOk(button.uuid);
+            await check(ok, "LinkSwitchboard", where, button.uuid, {
+                label: button.name,
+                type: "uuid",
+                docType: button.type,
+                more: !ok && button.type === "PlaylistSound" ? await packSounds(button) : null,
+                apply: (v, n) => {
+                    button.uuid = v;
+                    if (n) button.name = n;
+                    const pack = loreRefBoard_sbPackLabel({ uuid: v, type: button.type });
+                    if (pack) button.pack = pack;
+                    else delete button.pack;
+                },
+            });
+        }
+    };
+    for (const [tabId, list] of Object.entries(_loreRefBoard_plainMap(d.switchboardMaps))) await checkButtons(list, tabNames.get(tabId) ?? tabId);
+    for (const [pinId, list] of Object.entries(_loreRefBoard_plainMap(d.switchboardPins))) await checkButtons(list, pinNames.get(pinId) ?? pinId);
+    for (const bySrc of Object.values(_loreRefBoard_plainMap(d.switchboardImages))) {
+        for (const [src, list] of Object.entries(_loreRefBoard_plainMap(bySrc))) await checkButtons(list, picName(src));
+    }
+    for (const bySrc of Object.values(_loreRefBoard_plainMap(d.imageActors))) {
+        for (const [src, value] of Object.entries(_loreRefBoard_plainMap(bySrc))) {
+            const link = typeof value === "string" ? (bySrc[src] = { uuid: value, name: "" }) : value;
+            const uuid = link?.uuid;
+            if (!uuid || typeof uuid !== "string") continue;
+            await check(docOk(uuid), "LinkImageActor", picName(src), uuid,
+                { label: link.name, type: "uuid", docType: "Actor", worldOnly: true, apply: (v, n) => { link.uuid = v; if (n) link.name = n; } });
         }
     }
 
@@ -340,6 +517,7 @@ async function _loreRefBoard_validateImportLinks(d) {
         Actor: () => game.actors, Item: () => game.items, JournalEntry: () => game.journal,
         RollTable: () => game.tables, Scene: () => game.scenes, Macro: () => game.macros,
         Playlist: () => game.playlists, Cards: () => game.cards,
+        PlaylistSound: () => game.playlists.contents.flatMap(p => p.sounds.contents),
     };
     const packCandidates = (docType, name) => {
         const out = [];
@@ -374,8 +552,9 @@ async function _loreRefBoard_validateImportLinks(d) {
                 const col = collections[b.docType]();
                 b.candidates = [
                     ...(col?.filter?.(x => x.name === b.label) ?? [])
-                        .map(x => ({ value: x.uuid, name: x.name, folder: x.folder?.name ?? "", source: "world" })),
-                    ...packCandidates(b.docType, b.label),
+                        .map(x => ({ value: x.uuid, name: x.name, folder: x.folder?.name ?? x.parent?.name ?? "", source: "world" })),
+                    ...(b.worldOnly ? [] : packCandidates(b.docType, b.label)),
+                    ...(b.more ?? []),
                 ];
             }
         }
@@ -427,8 +606,9 @@ async function _loreRefBoard_validateImportLinks(d) {
         if (b.candidates.length === 1) {
             const c = b.candidates[0];
             const shown = c.folder ? `${c.name} (${c.folder})` : c.name;
+            const found = c.source === "pack" ? F("SuggestFoundPack", { name: c.name, pack: c.folder }) : F("SuggestFound", { name: shown });
             suggest = `<div class="lrb-ic-suggest">
-                <span>${esc(F("SuggestFound", { name: shown }))}</span>
+                <span>${esc(found)}</span>
                 <button type="button" class="lrb-ic-accept" data-i="${b.i}">${esc(L("BtnRelink"))}</button>
               </div>`;
         } else if (b.candidates.length > 1) {
@@ -476,7 +656,7 @@ async function _loreRefBoard_validateImportLinks(d) {
     const state = { remapOld: commonPrefix, remapNew: "" };
 
     const refresh = () => {
-        const listEl = document.getElementById(`lrb-ic-list-${uid}`);
+        const listEl = loreRefBoard_byId(`lrb-ic-list-${uid}`);
         if (!listEl) return;
         let fixed = 0;
         for (const b of broken) {
@@ -485,7 +665,7 @@ async function _loreRefBoard_validateImportLinks(d) {
             listEl.querySelector(`.lrb-ic-row[data-i="${b.i}"]`)?.classList.toggle("lrb-ic-row--fixed", isFixed);
         }
         const remaining = broken.length - fixed;
-        const summaryEl = document.getElementById(`lrb-ic-summary-${uid}`);
+        const summaryEl = loreRefBoard_byId(`lrb-ic-summary-${uid}`);
         if (summaryEl) {
             summaryEl.textContent = remaining === 0
                 ? L("ValidationAllFixed")
@@ -521,7 +701,7 @@ async function _loreRefBoard_validateImportLinks(d) {
                 b.remapPath = ok ? np : null;
             }
         }
-        const statusEl = document.getElementById(`lrb-remap-status-${uid}`);
+        const statusEl = loreRefBoard_byId(`lrb-remap-status-${uid}`);
         if (statusEl) {
             const fixedCount = pathItems.filter(b => b.remapFixed === true).length;
             statusEl.textContent = (oldP && newP)
@@ -532,7 +712,7 @@ async function _loreRefBoard_validateImportLinks(d) {
     };
 
     const setup = () => {
-        const listEl = document.getElementById(`lrb-ic-list-${uid}`);
+        const listEl = loreRefBoard_byId(`lrb-ic-list-${uid}`);
         if (!listEl) return false;
         listEl.querySelectorAll(".lrb-ic-pick").forEach(loreRefBoard_enhanceSelect);
 
@@ -563,7 +743,7 @@ async function _loreRefBoard_validateImportLinks(d) {
             if (btn) btn.disabled = !sel.value;
         });
 
-        document.getElementById(`lrb-ic-all-${uid}`)?.addEventListener("click", ev => {
+        loreRefBoard_byId(`lrb-ic-all-${uid}`)?.addEventListener("click", ev => {
             for (const b of broken) {
                 if (b.candidates.length !== 1 || b.accepted) continue;
                 b.accepted = true;
@@ -575,8 +755,8 @@ async function _loreRefBoard_validateImportLinks(d) {
             refresh();
         });
 
-        const oldIn = document.getElementById(`lrb-remap-old-${uid}`);
-        const newIn = document.getElementById(`lrb-remap-new-${uid}`);
+        const oldIn = loreRefBoard_byId(`lrb-remap-old-${uid}`);
+        const newIn = loreRefBoard_byId(`lrb-remap-new-${uid}`);
         let remapTimer = null;
         const queueRemap = () => {
             state.remapOld = oldIn?.value ?? "";
@@ -586,21 +766,21 @@ async function _loreRefBoard_validateImportLinks(d) {
         };
         oldIn?.addEventListener("input", queueRemap);
         newIn?.addEventListener("input", queueRemap);
-        document.getElementById(`lrb-remap-browse-${uid}`)?.addEventListener("click", () => {
+        loreRefBoard_byId(`lrb-remap-browse-${uid}`)?.addEventListener("click", () => {
             const FP = loreRefBoard_filePickerImpl();
-            new FP({
+            loreRefBoard_openPicker(new FP({
                 type: "folder",
                 callback: path => {
                     if (newIn) newIn.value = path.endsWith("/") ? path : `${path}/`;
                     queueRemap();
                 },
-            }).render(true);
+            }));
         });
         return true;
     };
     loreRefBoard_afterDialogRender(setup);
 
-    const result = await DialogV2.wait({
+    const result = await loreRefBoard_Dialog.wait({
         window: { title: L("ValidationTitle") },
         classes: ["lore-rb-dialog"],
         position: { width: 640 },
@@ -613,21 +793,21 @@ async function _loreRefBoard_validateImportLinks(d) {
     });
     if (result !== "continue") return false;
 
-    for (const b of broken) {
-        if (!b.apply) continue;
-        if (b.accepted && b.chosen) {
-            const c = b.candidates.find(x => x.value === b.chosen);
-            b.apply(b.chosen, c?.name ?? null);
-        } else if (b.remapFixed === true && b.remapPath) {
-            b.apply(b.remapPath);
-        }
+    const relinked = broken.filter(b => b.apply && b.accepted && b.chosen);
+    for (const b of relinked) {
+        const c = b.candidates.find(x => x.value === b.chosen);
+        b.apply(b.chosen, c?.name ?? null);
     }
+    for (const b of broken) {
+        if (b.apply && !relinked.includes(b) && b.remapFixed === true && b.remapPath) b.apply(b.remapPath);
+    }
+    if (clashes.length) ui.notifications.warn(F("RemapClash", { count: clashes.length, names: [...new Set(clashes)].join(", ") }));
     return true;
 }
 
 function _loreRefBoard_askImportMode() {
     const L = key => game.i18n.localize(`lore-reference-board.ImportExport.${key}`);
-    return DialogV2.wait({
+    return loreRefBoard_Dialog.wait({
         window: { title: L("ImportModeTitle") },
         classes: ["lore-rb-dialog"],
         position: { width: 480 },
@@ -649,10 +829,13 @@ async function _loreRefBoard_applyReplace(d) {
     await loreRefBoard_setImageJournalMap(d.imageJournals ?? {});
     await loreRefBoard_setFactionDataMap(d.factionBoardData ?? {});
     await loreRefBoard_setThreadsDataMap((d.threadsData && typeof d.threadsData === "object") ? d.threadsData : {});
-    await loreRefBoard_setCastDataMap((d.castData && typeof d.castData === "object") ? d.castData : {});
-    await loreRefBoard_setCastLinksMap((d.castLinks && typeof d.castLinks === "object") ? d.castLinks : {});
-    await loreRefBoard_saveRelationshipTypes(Array.isArray(d.relationshipTypes) ? d.relationshipTypes : loreRefBoard_DEFAULT_RELATIONSHIP_TYPES);
-    await loreRefBoard_saveFactionStandingTiers(Array.isArray(d.factionStandingTiers) ? d.factionStandingTiers : loreRefBoard_DEFAULT_STANDING_TIERS);
+    if (d.castData && typeof d.castData === "object") {
+        await loreRefBoard_setCastDataMap(d.castData);
+        await loreRefBoard_setCastLinksMap((d.castLinks && typeof d.castLinks === "object") ? d.castLinks : {});
+    }
+    if (Array.isArray(d.relationshipTypes)) await loreRefBoard_saveRelationshipTypes(d.relationshipTypes);
+    if (Array.isArray(d.factionStandingTiers)) await loreRefBoard_saveFactionStandingTiers(d.factionStandingTiers);
+    await loreRefBoard_setSwitchboardData(d);
 }
 
 async function _loreRefBoard_applyMerge(d) {
@@ -676,7 +859,9 @@ async function _loreRefBoard_applyMerge(d) {
     for (const tab of importedTabs) {
         const oldTabId = tab.id;
         const newTabId = foundry.utils.randomID();
-        newTabs.push({ ...tab, id: newTabId });
+        // search keys cells by id and a copy needs its own
+        const cells = Array.isArray(tab.cells) ? tab.cells.map(cell => ({ ...cell, id: foundry.utils.randomID() })) : tab.cells;
+        newTabs.push({ ...tab, id: newTabId, ...(cells ? { cells } : {}) });
         tabIdMap[oldTabId] = newTabId;
 
         // Remap every pin under this tab to a fresh ID.
@@ -742,6 +927,20 @@ async function _loreRefBoard_applyMerge(d) {
         }
     }
 
+    const remap = (map, ids) => {
+        const out = {};
+        for (const [oldId, value] of Object.entries(_loreRefBoard_plainMap(map))) {
+            if (ids[oldId]) out[ids[oldId]] = foundry.utils.deepClone(value);
+        }
+        return out;
+    };
+    const switchboards = {
+        switchboardMaps: { ..._loreRefBoard_getSetting("switchboardMaps", {}), ...remap(d.switchboardMaps, tabIdMap) },
+        switchboardPins: { ..._loreRefBoard_getSetting("switchboardPins", {}), ...remap(d.switchboardPins, pinIdMap) },
+        switchboardImages: { ..._loreRefBoard_getSetting("switchboardImages", {}), ...remap(d.switchboardImages, pinIdMap) },
+        imageActors: { ..._loreRefBoard_getSetting("imageActors", {}), ...remap(d.imageActors, pinIdMap) },
+    };
+
     await loreRefBoard_saveTabs(newTabs);
     await loreRefBoard_setPinsMap(newPins);
     await loreRefBoard_setImageLoreMap(newLore);
@@ -751,6 +950,7 @@ async function _loreRefBoard_applyMerge(d) {
     await loreRefBoard_setCastDataMap(newCastData);
     await loreRefBoard_setCastLinksMap(newCastLinks);
     await loreRefBoard_saveRelationshipTypes(newTypes);
+    await loreRefBoard_setSwitchboardData(switchboards);
 }
 
 // Inject Import / Export into Settings Panel

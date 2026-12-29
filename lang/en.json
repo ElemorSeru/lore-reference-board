@@ -20,7 +20,8 @@
       "Pinned": "Tab pinned.",
       "Unpinned": "Tab unpinned.",
       "EmptyTitle": "No tabs yet",
-      "EmptyInstructions": "Choose a tab type below to create your first tab."
+      "EmptyInstructions": "Choose a tab type below to create your first tab.",
+      "Gone": "That tab no longer exists. Nothing was changed."
     },
     "Common": {
       "Save": "Save",
@@ -48,6 +49,7 @@
       "RemoveContent": "<p>Are you sure you want to remove this pin?</p>",
       "UnlinkTitle": "Unlink Journal",
       "UnlinkPinContent": "<p>Remove the journal link from this pin?</p><p>The journal entry itself will not be deleted.</p>",
+      "OldPinsConverted": "The pins on \"{tab}\" came from an older version and may have shifted. Drag any that are off back into place.",
       "Icons": {
         "LocationDot": "Location Dot",
         "Dragon": "Dragon",
@@ -104,13 +106,14 @@
       "JournalMissingBadge": "Linked journal is missing - open the pin to relink.",
       "KeepPins": "Keep Pins",
       "ClearPins": "Clear Pins",
-      "KeepClearBody": "{count} pins on this tab. Keep them (positions unchanged) or clear them? Keep only lines up if it is the same map.",
+      "KeepClearBody": "Pins on this tab: {count}. Keep them where they are, or clear them? Kept pins only line up if it's the same map.",
       "FieldTitle": "Title",
       "FieldColor": "Color",
       "FieldIcon": "Icon",
       "FieldDescription": "Description",
       "LinkedJournal": "Linked Lore Journal",
-      "DropOr": "- or -"
+      "DropOr": "- or -",
+      "Gone": "That pin no longer exists. Nothing was changed."
     },
     "AddTab": {
       "Title": "Add New Tab",
@@ -149,14 +152,13 @@
       "Title": "Tab Settings",
       "LabelName": "Tab Name",
       "LabelImage": "Map Image",
-      "ImageWarning": "(!) Changing the image will permanently delete all pins for this tab.",
+      "ImageWarning": "Changing the image asks whether to keep or clear this tab's pins.",
       "DocumentHint": "To change the linked document, use the Unlink button inside the tab.",
       "FactionHint": "Use the toolbar inside this tab to add factions, relationships, and view party standing.",
       "BtnDeleteTab": "Delete Tab",
       "DeleteTitle": "Delete Tab",
       "DeleteContent": "<p><strong>Delete \"{name}\"?</strong></p><p>This will permanently remove the tab and ALL of its pins and reference data. This cannot be undone.</p>",
       "ReplaceMapTitle": "Replace Map Image?",
-      "ReplaceMapContent": "<p><strong>Changing the map image will delete all pins on this tab.</strong></p><p>This cannot be undone. Continue?</p>",
       "SceneLinkedLabel": "Linked Scene",
       "BtnRefreshScene": "Refresh from Scene",
       "SceneHint": "Image selection and pins are stored on this tab. Refresh re-pulls the scene's current images without moving pins.",
@@ -171,6 +173,8 @@
       "DropSubtext": "Supports Actors, Cards, Items, Journals, Macros, Playlists, Roll Tables, and Scenes",
       "BtnOpen": "Open",
       "BtnExecute": "Execute",
+      "BtnPlay": "Play",
+      "BtnStop": "Stop",
       "BtnRoll": "Roll",
       "BtnActivateScene": "Activate Scene",
       "BtnShuffle": "Shuffle",
@@ -201,6 +205,7 @@
       "SpanPickerLabel": "Cell Size",
       "DropToLink": "Drop an entry here to link it",
       "CollisionError": "That selection overlaps another cell.",
+      "CellGone": "That cell no longer exists. Nothing was changed.",
       "OverflowError": "That selection extends beyond the grid boundary.",
       "SpanPickerHint": "Click a cell to set the start corner, then click another to set the end.",
       "SpanNotSelected": "Please select a cell area first.",
@@ -235,7 +240,8 @@
           "BtnDelete": "Delete Faction",
           "DeleteTitle": "Delete Faction",
           "DeleteContent": "Delete the faction \"{name}\" and any relationships connected to it? This cannot be undone.",
-          "NameRequired": "Please enter a name."
+          "NameRequired": "Please enter a name.",
+          "Gone": "Another GM deleted this faction while you were editing it."
         },
         "Entity": {
           "Remove": "Remove",
@@ -245,7 +251,10 @@
           "ListTitle": "{name} - Linked Entities",
           "Open": "Open",
           "MissingTitle": "Member Not Found",
-          "MissingPrompt": "\"{name}\" can no longer be found in this world. Remove it from this faction?"
+          "MissingPrompt": "\"{name}\" can no longer be found in this world. Remove it from this faction?",
+          "Missing": "Not found",
+          "Count": "{count} linked",
+          "None": "Nothing is linked to this faction."
         }
       },
       "Relationship": {
@@ -260,6 +269,8 @@
         "LabelName": "Name",
         "BtnAddType": "Add Type",
         "BtnDeleteType": "Remove",
+        "ShowLabels": "Show labels on lines",
+        "ShowLabelsHint": "When off, a label shows only while you hover its line. Only affects you.",
         "Style": {
           "Solid": "Solid",
           "Dashed": "Dashed",
@@ -329,6 +340,7 @@
       "LinkCell": "Reference cell in",
       "LinkPin": "Pin",
       "LinkGallery": "Gallery folder on pin",
+      "LinkGalleryImage": "Gallery image on pin",
       "LinkPinImage": "Journal link on image",
       "LinkFaction": "Member of faction",
       "ValidationAllFixed": "All links resolved. Ready to import.",
@@ -336,6 +348,7 @@
       "BtnUndo": "Undo",
       "RelinkAll": "Relink all exact matches ({count})",
       "SuggestFound": "Found \"{name}\" in this world",
+      "SuggestFoundPack": "Found \"{name}\" in the compendium {pack}",
       "SuggestMultiple": "{count} possible matches",
       "SuggestChoose": "Choose a match...",
       "RemapTitle": "Fix file paths",
@@ -345,9 +358,12 @@
       "RemapNewPlaceholder": "worlds/my-world/assets/",
       "RemapBrowse": "Browse for the new folder",
       "RemapStatus": "Remap fixes {fixed} of {total} file links.",
+      "RemapClash": "{count} repaired images already had a journal, lore or cast link at their new path, so those links were kept: {names}",
       "LinkScene": "Scene",
       "GroupWorld": "This world",
-      "GroupCompendium": "Compendium: {title}"
+      "GroupCompendium": "Compendium: {title}",
+      "LinkSwitchboard": "Switchboard button on",
+      "LinkImageActor": "Actor linked to image"
     },
     "Settings": {
       "MaxTabRows": {
@@ -402,7 +418,10 @@
       "RenderFail": "Could not render page.",
       "PdfMissing": "Couldn't load the PDF viewer. Reload Foundry and try again.",
       "DocEmpty": "Document appears to be empty.",
-      "MammothMissing": "Couldn't load the Word viewer. Reload Foundry and try again."
+      "MammothMissing": "Couldn't load the Word viewer. Reload Foundry and try again.",
+      "PdfPage": "Page {page}",
+      "PdfContents": "Table of Contents",
+      "PdfThumbnails": "Thumbnails"
     },
     "Gallery": {
       "WindowTitle": "Pin Gallery",
@@ -416,7 +435,6 @@
       "NoImages": "No images yet -- click + to add some.",
       "NoFolders": "No subfolders yet. Click the folder+ button above to add one.",
       "SaveName": "Save Name",
-      "RightClickRemove": "(right-click to remove)",
       "NewFolderTitle": "New Folder",
       "FolderNamePrompt": "Folder name:",
       "FolderNameLabel": "Folder name",
@@ -447,6 +465,7 @@
       "MetaDimensions": "Dimensions:",
       "MetaLocation": "Location:",
       "DimensionsLoading": "loading...",
+      "DimensionsUnknown": "unknown",
       "RightClickHint": "Right-click for options",
       "BtnLore": "Lore",
       "BtnLoreTitle": "View or edit lore linked to this image",
@@ -461,6 +480,7 @@
       "ActorNameLabel": "Actor Name",
       "CreatedActor": "Created actor \"{name}\". Drag it from the Actors sidebar to place a token.",
       "CreatedScene": "Created scene \"{name}\".",
+      "CreateSceneFailed": "Couldn't create the scene. Try again, and check the console if it keeps failing.",
       "GeneratorPrompt": "Would you like to create the actor with <strong>generated</strong> stats (via {module}) or as a <strong>blank</strong> actor?",
       "GeneratorGenerated": "Generate with Stats",
       "GeneratorBlank": "Create Blank",
@@ -500,7 +520,8 @@
       "CollapseAll": "Collapse All",
       "ExpandAll": "Expand All",
       "IndexingPages": "Indexing {done}/{total} pages",
-      "CancelIndexing": "Cancel indexing"
+      "CancelIndexing": "Cancel indexing",
+      "ShowMore": "Show {count} more"
     },
     "Keybindings": {
       "ToggleBoard": {
@@ -560,7 +581,7 @@
       "ChangeIntro": "Changing this tab to scene \"{name}\" ({source}).",
       "ChangeCounts": "Currently {oldCount} images; the new scene has {newCount}.",
       "ChangeUnverified": "The new scene's images did not load, so they cannot be verified against the current ones.",
-      "ChangePins": "{count} pins on this tab. Keep them (positions unchanged) or clear them? Keep only lines up if this is the same map.",
+      "ChangePins": "Pins on this tab: {count}. Keep them where they are, or clear them? Kept pins only line up if it's the same map.",
       "SearchPlaceholder": "Search scenes...",
       "ClearSearch": "Clear search",
       "LegendWorld": "World scenes",
@@ -662,7 +683,7 @@
       "CloseDetail": "Close"
     },
     "UpdateCheck": {
-      "Title": "Release Notes",
+      "Title": "Lore Reference Board Updates",
       "Tooltip": "Update available: {version}",
       "ViewHistory": "View full history on GitHub",
       "NoNotes": "No release notes provided for this version.",
@@ -679,6 +700,199 @@
       "OpenFullJournal": "Open the full journal to view it.",
       "PrevPage": "Previous page",
       "NextPage": "Next page"
+    },
+    "Switchboard": {
+      "Type": {
+        "Macro": "Macro",
+        "RollTable": "Roll table",
+        "Playlist": "Playlist",
+        "PlaylistSound": "Sound",
+        "Scene": "Scene"
+      },
+      "State": {
+        "Missing": "Missing",
+        "Playing": "Playing",
+        "Active": "Active scene",
+        "ActiveAsks": "Active scene, asks first",
+        "Asks": "Asks first",
+        "Away": "World copy",
+        "TypeAsks": "{type}, asks first",
+        "TypePlaying": "{type}, playing"
+      },
+      "Tip": {
+        "Run": "Click to run, right-click for more.",
+        "Roll": "Click to roll, right-click for more.",
+        "Play": "Click to play, right-click for more.",
+        "Stop": "Click to stop, right-click for more.",
+        "View": "Click to view, right-click for more.",
+        "Choose": "Click to pick View, Pull to Scene or Activate, right-click for more.",
+        "Missing": "What it linked to is gone. Right-click to link something else or remove the button.",
+        "Pack": "Compendium: {pack}",
+        "Away": "Its compendium isn't available, so it uses its world copy."
+      },
+      "UntitledPin": "Untitled pin",
+      "PinTip": "Right-click for more.",
+      "MacroStarter": "scope.switchboard has map, pin, image, name and actor",
+      "Ask": {
+        "Body": "This button asks first. Turn that off in Edit button.",
+        "RunTitle": "Run {name}?",
+        "Run": "Run",
+        "RollTitle": "Roll on {name}?",
+        "Roll": "Roll",
+        "PlayTitle": "Play {name}?",
+        "Play": "Play",
+        "StopTitle": "Stop {name}?",
+        "Stop": "Stop"
+      },
+      "Scene": {
+        "Title": "Go to {name}?",
+        "BodyAlone": "View takes only you there, and Activate also makes it the active scene.",
+        "BodyOne": "View takes only you there. Pull to Scene takes the player online too, and Activate also makes it the active scene.",
+        "BodyMany": "View takes only you there. Pull to Scene takes the {count} players online too, and Activate also makes it the active scene.",
+        "BodyActive": "It's already the active scene. View takes only you there, and Pull to Scene brings any player who's somewhere else.",
+        "BodyActiveAlone": "It's already the active scene. View takes you there.",
+        "View": "View",
+        "Pull": "Pull to Scene",
+        "Activate": "Activate",
+        "ViewTip": "Only you go there.",
+        "PullTip": "You and every player online go there. The active scene doesn't change.",
+        "ActivateTip": "Make it the active scene. Everyone online goes there, and its playlist starts if it has one.",
+        "NobodyOnline": "No players are online.",
+        "AlreadyActive": "It's already the active scene."
+      },
+      "Copy": {
+        "Scene": "A scene has to be in the world before it can be opened, so this makes a world copy first. Its tokens only work if their actors are in the world too.",
+        "Playlist": "A playlist has to be in the world before it can play, so this makes a world copy first.",
+        "PlaylistSound": "A sound has to be in the world before it can play, so this makes a world copy of its playlist, {playlist}, first.",
+        "TableOnce": "This roll table draws without replacement, so it needs a world copy to remember what's been drawn.",
+        "Table": "This roll table has no formula, so it needs a world copy before it can be rolled.",
+        "After": "The button keeps its compendium link and uses the world copy from now on.",
+        "Play": "Copy and play",
+        "Roll": "Copy and roll",
+        "AgainTitle": "Copy {playlist} again?",
+        "AgainBody": "{name} isn't in the world copy of {playlist} anymore. A new world copy has it, and the old one stays in your playlists."
+      },
+      "Missing": "Couldn't find {name}. Right-click the button to link something else or remove it.",
+      "MacroFailed": "Couldn't run {name}. Check the macro for errors.",
+      "TableFailed": "Couldn't roll on {name}.",
+      "PlaylistFailed": "Couldn't play {name}.",
+      "SceneFailed": "Couldn't go to {name}.",
+      "CopyFailed": "Couldn't copy {name} into the world.",
+      "CopyNotAllowed": "{name} needs a world copy first. Ask your GM to click it once.",
+      "UsedCopy": "{name}'s compendium isn't available, so this used its world copy.",
+      "WrongKind": "Only macros, roll tables, playlists, sounds and scenes can go on a switchboard.",
+      "FromCompendium": "{name} is in a compendium. Import it into the world first.",
+      "DropMissing": "Couldn't find what was dropped. It may have been deleted.",
+      "Already": "{name} is already on {where}'s switchboard.",
+      "Added": "Added {name} to {where}'s switchboard.",
+      "ButtonGone": "That button isn't on the switchboard anymore.",
+      "NewMacroFailed": "Couldn't create the macro. Try again, and check the console if it keeps failing.",
+      "Linked": "Linked {name} to this image.",
+      "CreatedLinked": "Created actor \"{name}\" and linked it to this image. Drag it from the Actors sidebar to place a token.",
+      "Remove": {
+        "Title": "Remove Button",
+        "Body": "Remove {name} from {where}'s switchboard?",
+        "Confirm": "Remove",
+        "KeptMacro": "The macro itself isn't deleted.",
+        "KeptRollTable": "The roll table itself isn't deleted.",
+        "KeptPlaylist": "The playlist itself isn't deleted.",
+        "KeptPlaylistSound": "The sound itself isn't deleted.",
+        "KeptScene": "The scene itself isn't deleted.",
+        "KeptCopy": "Its world copy isn't deleted either."
+      },
+      "Edit": {
+        "Title": "Edit Button",
+        "Name": "Name",
+        "LinkedTo": "Linked to",
+        "LinkHint": "Drop a macro, roll table, playlist, sound or scene here to link that instead.",
+        "Missing": "Missing. Drop something here to link it.",
+        "FromPack": "{type} in the compendium {pack}",
+        "NoPack": "The compendium {pack} isn't in this world.",
+        "PackHidden": "You don't have access to the compendium {pack}.",
+        "EntryGone": "It's no longer in the compendium {pack}.",
+        "UsingCopy": "The button uses its world copy for now.",
+        "Change": "Change",
+        "AskFirst": "Ask first",
+        "AskHint": "Asks before it runs. Scenes start with this on, so clicking one offers View, Pull to Scene and Activate. With it off, clicking a scene only views it.",
+        "Remove": "Remove"
+      },
+      "Menu": {
+        "Switchboard": "Switchboard",
+        "Empty": "No buttons yet. Drop a macro, roll table, playlist, sound or scene here, or add one.",
+        "Add": "Add a button",
+        "KindTab": "Tab",
+        "KindPin": "Pin",
+        "KindImage": "Image",
+        "OpenGallery": "Open gallery",
+        "EditPin": "Edit pin",
+        "RemovePin": "Remove pin",
+        "OpenImage": "Open image",
+        "EditButton": "Edit button",
+        "EditMacro": "Edit macro",
+        "RemoveButton": "Remove button",
+        "More": "More"
+      },
+      "Picker": {
+        "Search": "Search macros, tables, playlists, sounds, scenes",
+        "NewMacro": "New macro",
+        "NewMacroNamed": "New macro \"{name}\"",
+        "Added": "Added",
+        "Nothing": "Nothing matches.",
+        "Group": {
+          "Macro": "Macros",
+          "RollTable": "Roll tables",
+          "Playlist": "Playlists",
+          "PlaylistSound": "Sounds",
+          "Scene": "Scenes"
+        },
+        "GroupCount": "{shown} of {total}",
+        "TabWorld": "World",
+        "TabPacks": "Compendiums",
+        "Pack": "Compendium",
+        "Type": "Type",
+        "AllPacks": "All compendiums",
+        "AllTypes": "All types",
+        "Preview": "Preview",
+        "Back": "Back",
+        "Add": "Add button",
+        "Use": "Use this",
+        "More": "Showing {shown} of {total}. Search to narrow it down.",
+        "Gone": "Couldn't open this. It may have been deleted.",
+        "HintPack": "Works straight from the compendium. Nothing is added to your world.",
+        "HintCopy": "The first click makes a world copy, after asking.",
+        "HintWorld": "Links this world entry, with any changes you've made to it.",
+        "Original": "Link the original in {pack} instead",
+        "InPlaylist": "In the playlist {playlist}",
+        "TableRepeat": "Results can repeat.",
+        "TableOnce": "Draws without replacement.",
+        "MoreResults": "And {count} more."
+      },
+      "Strip": {
+        "Title": "{name}'s switchboard",
+        "PinTitle": "This pin's switchboard",
+        "CountOne": "1 button. Click to show it.",
+        "CountMany": "{count} buttons. Click to show them.",
+        "Empty": "Click to add buttons.",
+        "Fold": "Fold the switchboard",
+        "Close": "Close the switchboard",
+        "AddHint": "Or drop a macro, roll table, playlist, sound or scene on the switchboard."
+      },
+      "Thumb": {
+        "Tip": "Click to open, right-click for more.",
+        "TipOne": "1 button. Click to open, right-click to run it.",
+        "TipMany": "{count} buttons. Click to open, right-click to run one."
+      },
+      "Viewer": {
+        "Switchboard": "Switchboard:",
+        "Actor": "Actor:",
+        "ActorNone": "None. Create Token links one, or drop an actor here.",
+        "ActorTip": "Macros on this image get this actor. Drop another actor here to change it.",
+        "Unlink": "Unlink this actor",
+        "ActorOnly": "Only an actor can be linked here."
+      }
+    },
+    "Notify": {
+      "StillSaving": "Still saving. Check your connection."
     }
   }
 }

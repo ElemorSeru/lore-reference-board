@@ -1,10 +1,8 @@
-import { loreRefBoard_getSceneBackgroundSrc } from "./compat.js";
+import { loreRefBoard_Dialog, loreRefBoard_byId, loreRefBoard_getSceneBackgroundSrc } from "./compat.js";
 import { loreRefBoard_loadPinsForTab, loreRefBoard_loadTabs, loreRefBoard_saveTabs } from "./storage.js";
 import { loreRefBoard_classifySceneChange, loreRefBoard_listPickerScenes, loreRefBoard_reconnectTabScene, loreRefBoard_refreshTabScene, loreRefBoard_resolvePickerScene, loreRefBoard_resolveScene, loreRefBoard_sceneRefFromDoc, loreRefBoard_snapshotSceneImages } from "./scene-source.js";
 import { loreRefBoard_addLayer, loreRefBoard_broadcastLayerDeleted, loreRefBoard_canDeleteLayers, loreRefBoard_countLayerContents, loreRefBoard_deleteLayer, loreRefBoard_duplicateLayer, loreRefBoard_moveLayer, loreRefBoard_otherActiveGMs, loreRefBoard_recolorLayer, loreRefBoard_renameLayer } from "./pin-layers.js";
 import { _loreRefBoard_docTypeForExt, _loreRefBoard_isUrl, loreRefBoard_afterDialogRender, loreRefBoard_attachDialogValidation, loreRefBoard_escapeHtml, loreRefBoard_normalizePath, loreRefBoard_pickDocFilePath, loreRefBoard_pickImagePath, loreRefBoard_pinChangePrompt } from "./utils.js";
-
-const { DialogV2 } = foundry.applications.api;
 
 async function loreRefBoard_addTabDialog(app, presetType = null) {
         const type = presetType ?? await loreRefBoard_addTabTypeDialog(app);
@@ -63,7 +61,7 @@ async function loreRefBoard_addTabTypeDialog(app) {
           </div>
         `;
 
-        const waitPromise = DialogV2.wait({
+        const waitPromise = loreRefBoard_Dialog.wait({
             window: { title: game.i18n.localize("lore-reference-board.AddTab.Title") },
             classes: ["lore-rb-dialog"],
             position: { width: 560 },
@@ -75,11 +73,11 @@ async function loreRefBoard_addTabTypeDialog(app) {
         });
 
         const attach = () => {
-            const imgBtn = document.getElementById(`${idPrefix}-img`);
-            const docBtn = document.getElementById(`${idPrefix}-doc`);
-            const refBtn = document.getElementById(`${idPrefix}-ref`);
-            const facBtn = document.getElementById(`${idPrefix}-fac`);
-            const thrBtn = document.getElementById(`${idPrefix}-thr`);
+            const imgBtn = loreRefBoard_byId(`${idPrefix}-img`);
+            const docBtn = loreRefBoard_byId(`${idPrefix}-doc`);
+            const refBtn = loreRefBoard_byId(`${idPrefix}-ref`);
+            const facBtn = loreRefBoard_byId(`${idPrefix}-fac`);
+            const thrBtn = loreRefBoard_byId(`${idPrefix}-thr`);
             if (!imgBtn || !docBtn || !refBtn || !facBtn || !thrBtn) return false;
             imgBtn.addEventListener("click", () => { selectedType = "image";     imgBtn.closest("dialog")?.querySelector('[data-action="cancel"]')?.click(); });
             docBtn.addEventListener("click", () => { selectedType = "document";  docBtn.closest("dialog")?.querySelector('[data-action="cancel"]')?.click(); });
@@ -230,7 +228,7 @@ async function loreRefBoard_sceneSelectDialog(currentSceneUuid = null) {
             <div id="${listId}" class="lrb-scene-list">${body}</div>
           </div>`;
 
-        const waitPromise = DialogV2.wait({
+        const waitPromise = loreRefBoard_Dialog.wait({
             window: { title: L("Title") },
             classes: ["lore-rb-dialog", "lrb-scene-dialog"],
             position: { width: 560 },
@@ -267,7 +265,7 @@ async function loreRefBoard_sceneSelectDialog(currentSceneUuid = null) {
         };
 
         const attach = () => {
-            const listEl = document.getElementById(listId);
+            const listEl = loreRefBoard_byId(listId);
             if (!listEl) return false;
             const confirmBtn = listEl.closest("dialog")?.querySelector('[data-action="select"]');
             const syncBtn = () => {
@@ -282,8 +280,10 @@ async function loreRefBoard_sceneSelectDialog(currentSceneUuid = null) {
                 if (hdr) {
                     const group = hdr.closest(".lrb-scene-group");
                     if (!group) return;
+                    const pinned = hdr.getBoundingClientRect().top - group.getBoundingClientRect().top > 1;
                     const collapsed = group.classList.toggle("lrb-scene-group--collapsed");
                     hdr.setAttribute("aria-expanded", collapsed ? "false" : "true");
+                    if (collapsed && pinned && !listEl.classList.contains("is-filtering")) listEl.scrollTop += group.getBoundingClientRect().top - listEl.getBoundingClientRect().top;
                     return;
                 }
                 const row = ev.target.closest?.(".lrb-scene-row");
@@ -294,20 +294,20 @@ async function loreRefBoard_sceneSelectDialog(currentSceneUuid = null) {
                 syncBtn();
             });
 
-            document.getElementById(`lrb-scene-collapse-all-${uid}`)?.addEventListener("click", () => {
+            loreRefBoard_byId(`lrb-scene-collapse-all-${uid}`)?.addEventListener("click", () => {
                 listEl.querySelectorAll(".lrb-scene-group").forEach(g => {
                     g.classList.add("lrb-scene-group--collapsed");
                     g.querySelector(".lrb-scene-group-label")?.setAttribute("aria-expanded", "false");
                 });
             });
-            document.getElementById(`lrb-scene-expand-all-${uid}`)?.addEventListener("click", () => {
+            loreRefBoard_byId(`lrb-scene-expand-all-${uid}`)?.addEventListener("click", () => {
                 listEl.querySelectorAll(".lrb-scene-group").forEach(g => {
                     g.classList.remove("lrb-scene-group--collapsed");
                     g.querySelector(".lrb-scene-group-label")?.setAttribute("aria-expanded", "true");
                 });
             });
 
-            const searchInput = document.getElementById(`lrb-scene-search-${uid}`);
+            const searchInput = loreRefBoard_byId(`lrb-scene-search-${uid}`);
             const searchWrap = searchInput?.closest(".lrb-scene-search-wrap");
             searchInput?.addEventListener("input", () => {
                 const q = (searchInput.value || "").trim().toLowerCase();
@@ -327,7 +327,7 @@ async function loreRefBoard_sceneSelectDialog(currentSceneUuid = null) {
                 });
             });
 
-            document.getElementById(`lrb-scene-clear-${uid}`)?.addEventListener("click", () => {
+            loreRefBoard_byId(`lrb-scene-clear-${uid}`)?.addEventListener("click", () => {
                 if (!searchInput) return;
                 searchInput.value = "";
                 searchInput.dispatchEvent(new Event("input", { bubbles: true }));
@@ -377,8 +377,8 @@ async function loreRefBoard_sceneChangePrompt(tab, pick, imagesUnverified) {
 function loreRefBoard_wireSceneSettings(app, tab, ids) {
         const { refreshBtnId, pickBtnId } = ids;
         loreRefBoard_afterDialogRender(() => {
-            const refreshBtn = document.getElementById(refreshBtnId);
-            const pickBtn = document.getElementById(pickBtnId);
+            const refreshBtn = loreRefBoard_byId(refreshBtnId);
+            const pickBtn = loreRefBoard_byId(pickBtnId);
             if (!refreshBtn && !pickBtn) return false;
 
             refreshBtn?.addEventListener("click", async () => {
@@ -441,14 +441,12 @@ async function loreRefBoard_addImageTabDialog(app) {
                      placeholder="${game.i18n.localize("lore-reference-board.AddTab.ImagePathPlaceholder")}"
                      style="flex:1;min-width:0;box-sizing:border-box" />
               <button type="button" id="${browseBtnId}"
-                style="width:auto;padding:4px 10px;background:#2a3f2a;border:1px solid #4a6a4a;border-radius:4px;
-                       color:#cfc;cursor:pointer;white-space:nowrap;flex-shrink:0;font-size:12px;display:inline-flex;align-items:center">
+                style="width:auto;white-space:nowrap;flex-shrink:0;display:inline-flex;align-items:center">
                 ${game.i18n.localize("lore-reference-board.Common.Browse")}
               </button>
             </div>
             <button type="button" id="${sceneBtnId}"
-              style="margin-top:6px;width:100%;padding:5px 10px;background:#2a3550;border:1px solid #48597f;border-radius:4px;
-                     color:#cdd8f0;cursor:pointer;font-size:12px;display:inline-flex;align-items:center;justify-content:center;gap:6px">
+              style="margin-top:6px;width:100%;display:inline-flex;align-items:center;justify-content:center;gap:6px">
               <i class="fas fa-clapperboard"></i> ${game.i18n.localize("lore-reference-board.SceneSelect.BtnSelect")}
             </button>
             <div id="${sceneInfoId}" class="lrt-scene-info" style="display:none"></div>
@@ -463,7 +461,7 @@ async function loreRefBoard_addImageTabDialog(app) {
         let sceneData = null;
         let programmaticImg = false;
 
-        const waitPromise = DialogV2.wait({
+        const waitPromise = loreRefBoard_Dialog.wait({
             window: { title: game.i18n.localize("lore-reference-board.AddTab.ImageTabTitle") },
             classes: ["lore-rb-dialog"],
             position: { width: 420 },
@@ -489,12 +487,12 @@ async function loreRefBoard_addImageTabDialog(app) {
         });
 
         const clearSceneInfo = () => {
-            const info = document.getElementById(sceneInfoId);
+            const info = loreRefBoard_byId(sceneInfoId);
             if (info) { info.style.display = "none"; info.textContent = ""; }
         };
 
         const attachBrowse = () => {
-            const btn = document.getElementById(browseBtnId);
+            const btn = loreRefBoard_byId(browseBtnId);
             if (!btn) return false;
             btn.addEventListener("click", async () => {
                 const imgInput = btn.closest("form")?.elements?.tabImg;
@@ -514,7 +512,7 @@ async function loreRefBoard_addImageTabDialog(app) {
         };
 
         const attachScene = () => {
-            const btn = document.getElementById(sceneBtnId);
+            const btn = loreRefBoard_byId(sceneBtnId);
             if (!btn) return false;
             btn.addEventListener("click", async () => {
                 const picked = await loreRefBoard_sceneSelectDialog(sceneData?.sceneUuid ?? null);
@@ -533,7 +531,7 @@ async function loreRefBoard_addImageTabDialog(app) {
                     nameInput.value = picked.sceneName;
                     nameInput.dispatchEvent(new Event("input"));
                 }
-                const info = document.getElementById(sceneInfoId);
+                const info = loreRefBoard_byId(sceneInfoId);
                 if (info) {
                     info.style.display = "";
                     info.textContent = game.i18n.format("lore-reference-board.SceneSelect.LinkedInfo", { name: picked.sceneName, count: picked.images.length });
@@ -586,8 +584,7 @@ async function loreRefBoard_addDocumentTabDialog(app) {
                      placeholder="${game.i18n.localize("lore-reference-board.AddTab.DocPathPlaceholder")}"
                      style="flex:1;min-width:0;box-sizing:border-box" />
               <button type="button" id="${browseBtnId}"
-                style="width:auto;padding:4px 10px;background:#2a3f2a;border:1px solid #4a6a4a;border-radius:4px;
-                       color:#cfc;cursor:pointer;white-space:nowrap;flex-shrink:0;font-size:12px;display:inline-flex;align-items:center">
+                style="width:auto;white-space:nowrap;flex-shrink:0;display:inline-flex;align-items:center">
                 ${game.i18n.localize("lore-reference-board.AddTab.BrowseDoc")}
               </button>
             </div>
@@ -599,7 +596,7 @@ async function loreRefBoard_addDocumentTabDialog(app) {
       </form>
     `;
 
-        const waitPromise = DialogV2.wait({
+        const waitPromise = loreRefBoard_Dialog.wait({
             window: { title: game.i18n.localize("lore-reference-board.AddTab.DocumentTabTitle") },
             classes: ["lore-rb-dialog"],
             position: { width: 420 },
@@ -624,10 +621,10 @@ async function loreRefBoard_addDocumentTabDialog(app) {
         });
 
         const attachBrowse = () => {
-            const btn = document.getElementById(browseBtnId);
+            const btn = loreRefBoard_byId(browseBtnId);
             if (!btn) return false;
             btn.addEventListener("click", async () => {
-                const pathInput = document.getElementById(pathInputId);
+                const pathInput = loreRefBoard_byId(pathInputId);
                 const picked = await loreRefBoard_pickDocFilePath(pathInput?.value || "modules/");
                 if (picked && pathInput) {
                     pathInput.value = picked;
@@ -670,7 +667,7 @@ async function loreRefBoard_addReferenceTabDialog(app) {
       </form>
     `;
 
-        const waitPromise = DialogV2.wait({
+        const waitPromise = loreRefBoard_Dialog.wait({
             window: { title: game.i18n.localize("lore-reference-board.AddTab.ReferenceTabTitle") },
             classes: ["lore-rb-dialog"],
             position: { width: 420 },
@@ -722,7 +719,7 @@ async function loreRefBoard_addFactionTabDialog(app) {
       </form>
     `;
 
-        const waitPromise = DialogV2.wait({
+        const waitPromise = loreRefBoard_Dialog.wait({
             window: { title: game.i18n.localize("lore-reference-board.AddTab.FactionTabTitle") },
             classes: ["lore-rb-dialog"],
             position: { width: 420 },
@@ -774,7 +771,7 @@ async function loreRefBoard_addThreadsTabDialog(app) {
       </form>
     `;
 
-        const waitPromise = DialogV2.wait({
+        const waitPromise = loreRefBoard_Dialog.wait({
             window: { title: game.i18n.localize("lore-reference-board.AddTab.ThreadsTabTitle") },
             classes: ["lore-rb-dialog"],
             position: { width: 420 },
@@ -861,8 +858,7 @@ async function loreRefBoard_tabSettingsDialog(app, tab) {
             <div style="display:flex;gap:6px;align-items:center">
               <input type="text" name="tsImg" value="${loreRefBoard_escapeHtml(img)}" style="flex:1;min-width:0;box-sizing:border-box" />
               <button type="button" id="${browseBtnId}"
-                style="width:auto;padding:4px 10px;background:#3a3a3a;border:1px solid #555;border-radius:4px;
-                       color:#ccc;cursor:pointer;white-space:nowrap;flex-shrink:0;font-size:12px;display:inline-flex;align-items:center">
+                style="width:auto;white-space:nowrap;flex-shrink:0;display:inline-flex;align-items:center">
                 ${game.i18n.localize("lore-reference-board.Common.Browse")}
               </button>
             </div>
@@ -884,7 +880,7 @@ async function loreRefBoard_tabSettingsDialog(app, tab) {
           <div class="lrt-layers-section">
             <div class="lrt-layers-head">
               <span class="lrt-layers-title">${game.i18n.localize("lore-reference-board.Layers.SectionTitle")}</span>
-              <button type="button" id="${addBtnId}" class="lrt-layer-mini-btn">
+              <button type="button" id="${addBtnId}" class="lrt-layer-mini-btn lrt-layer-mini-btn--add">
                 <i class="fas fa-plus"></i> ${game.i18n.localize("lore-reference-board.Layers.AddLayer")}
               </button>
             </div>
@@ -895,7 +891,7 @@ async function loreRefBoard_tabSettingsDialog(app, tab) {
       </form>
     `;
 
-        const waitPromise = DialogV2.wait({
+        const waitPromise = loreRefBoard_Dialog.wait({
             window: { title: game.i18n.localize("lore-reference-board.TabSettings.Title") },
             classes: ["lore-rb-dialog"],
             position: { width: 440 },
@@ -922,7 +918,7 @@ async function loreRefBoard_tabSettingsDialog(app, tab) {
 
         // The Browse button click handler
         const attachBrowse = () => {
-            const btn = document.getElementById(browseBtnId);
+            const btn = loreRefBoard_byId(browseBtnId);
             if (!btn) return false;
             btn.addEventListener("click", async () => {
                 const imgInput = btn.closest("form")?.elements?.tsImg;
@@ -943,7 +939,7 @@ async function loreRefBoard_tabSettingsDialog(app, tab) {
         loreRefBoard_attachDialogValidation(nameFieldId, "save", ["tsName"]);
 
         const rebuildLayers = async () => {
-            const listEl = document.getElementById(listId);
+            const listEl = loreRefBoard_byId(listId);
             if (!listEl) return;
             const freshTab = (await loreRefBoard_loadTabs()).find(t => t.id === tab.id);
             const layers = Array.isArray(freshTab?.layers) ? freshTab.layers : [];
@@ -957,7 +953,7 @@ async function loreRefBoard_tabSettingsDialog(app, tab) {
                     <button type="button" class="lr-action-btn lrt-layer-row-btn" data-act="dup" title="${loreRefBoard_escapeHtml(game.i18n.localize("lore-reference-board.Layers.Duplicate"))}"><i class="fas fa-clone"></i></button>
                     <button type="button" class="lr-action-btn lrt-layer-row-btn" data-act="del" ${(only || !loreRefBoard_canDeleteLayers()) ? "disabled" : ""} title="${loreRefBoard_escapeHtml(game.i18n.localize("lore-reference-board.Layers.Delete"))}"><i class="fas fa-trash"></i></button>
                 </div>`).join("");
-            const hintEl = document.getElementById(`${listId}-hint`);
+            const hintEl = loreRefBoard_byId(`${listId}-hint`);
             if (hintEl) hintEl.style.display = only ? "block" : "none";
             const firstRow = listEl.querySelector(".lrt-layer-row");
             if (firstRow) {
@@ -997,8 +993,9 @@ async function loreRefBoard_tabSettingsDialog(app, tab) {
                 const warn = others > 0
                     ? `<p class="lrt-layers-hint">${game.i18n.format("lore-reference-board.Layers.DeletePresence", { count: others })}</p>`
                     : "";
-                const confirmed = await DialogV2.confirm({
+                const confirmed = await loreRefBoard_Dialog.confirm({
                     classes: ["lore-rb-dialog"],
+                    position: { width: 400 },
                     window: { title: game.i18n.localize("lore-reference-board.Layers.DeleteTitle") },
                     content: `<p>${game.i18n.format("lore-reference-board.Layers.DeleteConfirm", { pins, images })}</p>${warn}`,
                     rejectClose: false,
@@ -1014,11 +1011,11 @@ async function loreRefBoard_tabSettingsDialog(app, tab) {
         };
 
         loreRefBoard_afterDialogRender(() => {
-            const listEl = document.getElementById(listId);
+            const listEl = loreRefBoard_byId(listId);
             if (!listEl) return false;
             listEl.addEventListener("change", onLayerChange);
             listEl.addEventListener("click", onLayerClick);
-            document.getElementById(addBtnId)?.addEventListener("click", async () => {
+            loreRefBoard_byId(addBtnId)?.addEventListener("click", async () => {
                 await loreRefBoard_addLayer(tab.id);
                 await app.render();
                 await rebuildLayers();
@@ -1058,7 +1055,7 @@ async function loreRefBoard_documentTabSettingsDialog(app, tab) {
       </form>
     `;
 
-        const waitPromise = DialogV2.wait({
+        const waitPromise = loreRefBoard_Dialog.wait({
             window: { title: game.i18n.localize("lore-reference-board.TabSettings.Title") },
             classes: ["lore-rb-dialog"],
             position: { width: 440 },
@@ -1111,7 +1108,7 @@ async function loreRefBoard_factionTabSettingsDialog(app, tab) {
       </form>
     `;
 
-        const waitPromise = DialogV2.wait({
+        const waitPromise = loreRefBoard_Dialog.wait({
             window: { title: game.i18n.localize("lore-reference-board.TabSettings.Title") },
             classes: ["lore-rb-dialog"],
             position: { width: 440 },
@@ -1164,7 +1161,7 @@ async function loreRefBoard_referenceTabSettingsDialog(app, tab) {
       </form>
     `;
 
-        const waitPromise = DialogV2.wait({
+        const waitPromise = loreRefBoard_Dialog.wait({
             window: { title: game.i18n.localize("lore-reference-board.TabSettings.Title") },
             classes: ["lore-rb-dialog"],
             position: { width: 440 },
@@ -1217,7 +1214,7 @@ async function loreRefBoard_threadsTabSettingsDialog(app, tab) {
       </form>
     `;
 
-        const waitPromise = DialogV2.wait({
+        const waitPromise = loreRefBoard_Dialog.wait({
             window: { title: game.i18n.localize("lore-reference-board.TabSettings.Title") },
             classes: ["lore-rb-dialog"],
             position: { width: 440 },

@@ -1,16 +1,20 @@
+import { loreRefBoard_Dialog, loreRefBoard_byId } from "./compat.js";
 import { loreRefBoard_FACTION_CIRCLE_DEFAULT_COLOR, loreRefBoard_renderFactionCircles } from "./faction-circles.js";
+import { loreRefBoard_factionTierColor, loreRefBoard_factionTierIndex } from "./faction-layout.js";
 import { loreRefBoard_getFactionStandingCollapsed, loreRefBoard_getFactionStandingTiers, loreRefBoard_loadFactionDataForTab, loreRefBoard_loadTabs, loreRefBoard_saveFactionDataForTab, loreRefBoard_saveFactionStandingTiers, loreRefBoard_setFactionStandingCollapsed } from "./storage.js";
 import { loreRefBoard_afterDialogRender, loreRefBoard_escapeHtml, loreRefBoard_parseRatingInput } from "./utils.js";
 
-var { DialogV2 } = foundry.applications.api;
-
-function _loreRefBoard_factionStandingLabel(value) {
-    const n = Number(value) || 0;
+function _loreRefBoard_factionStandingTier(value) {
     const tiers = loreRefBoard_getFactionStandingTiers();
-    for (const t of tiers) {
-        if (t.max === null || t.max === undefined || n <= t.max) return t.label;
-    }
-    return tiers[tiers.length - 1]?.label ?? "";
+    const index = loreRefBoard_factionTierIndex(tiers, value);
+    return { label: tiers[index]?.label ?? "", color: loreRefBoard_factionTierColor(tiers, index) };
+}
+
+function _loreRefBoard_showFactionStandingTier(row, value) {
+    const tier = _loreRefBoard_factionStandingTier(value);
+    const label = row.querySelector(".lrt-faction-standing-label");
+    label.textContent = tier.label;
+    label.style.color = tier.color;
 }
 
 async function _loreRefBoard_getAllFactionStandings() {
@@ -57,16 +61,17 @@ function _loreRefBoard_updateFactionCollapseAllToggle(html, allCollapsed) {
 
 function _loreRefBoard_factionStandingRowHtml(entry) {
     const name = entry.name.trim() || game.i18n.localize("lore-reference-board.Faction.StandingPanel.Unnamed");
+    const tier = _loreRefBoard_factionStandingTier(entry.rating);
     return `
       <div class="lrt-faction-standing-row" data-tabid="${loreRefBoard_escapeHtml(entry.tabId)}" data-circleid="${loreRefBoard_escapeHtml(entry.circleId)}">
         <div class="lrt-faction-standing-swatch" style="background-color:${loreRefBoard_escapeHtml(entry.color)};"></div>
         <div class="lrt-faction-standing-name" title="${loreRefBoard_escapeHtml(name)}">${loreRefBoard_escapeHtml(name)}</div>
         <div class="lrt-faction-rating-box">
           <button type="button" class="lrt-faction-rating-btn lrt-faction-rating-dec">-</button>
-          <input type="text" class="lrt-faction-rating-input" value="${entry.rating}" title="${game.i18n.localize("lore-reference-board.Faction.RatingInputHint")}" />
+          <input type="text" class="lrt-faction-rating-input" value="${loreRefBoard_escapeHtml(entry.rating)}" title="${game.i18n.localize("lore-reference-board.Faction.RatingInputHint")}" />
           <button type="button" class="lrt-faction-rating-btn lrt-faction-rating-inc">+</button>
         </div>
-        <div class="lrt-faction-standing-label">${_loreRefBoard_factionStandingLabel(entry.rating)}</div>
+        <div class="lrt-faction-standing-label" style="color:${tier.color};">${loreRefBoard_escapeHtml(tier.label)}</div>
       </div>
     `;
 }
@@ -124,7 +129,7 @@ function _loreRefBoard_bindFactionStandingPanelEvents(app, html) {
         const delta = this.classList.contains("lrt-faction-rating-inc") ? 1 : -1;
         const next = (Number(input.value) || 0) + delta;
         input.value = next;
-        row.querySelector(".lrt-faction-standing-label").textContent = _loreRefBoard_factionStandingLabel(next);
+        _loreRefBoard_showFactionStandingTier(row, next);
 
         await _loreRefBoard_updateFactionCircleRatingForTab(tabId, circleId, next);
         if (tabId === app.activeTab) await loreRefBoard_renderFactionCircles(app, html);
@@ -143,7 +148,7 @@ function _loreRefBoard_bindFactionStandingPanelEvents(app, html) {
         const next = loreRefBoard_parseRatingInput(current, this.value);
         this.value = next;
         this.dataset.lastValue = next;
-        row.querySelector(".lrt-faction-standing-label").textContent = _loreRefBoard_factionStandingLabel(next);
+        _loreRefBoard_showFactionStandingTier(row, next);
 
         await _loreRefBoard_updateFactionCircleRatingForTab(tabId, circleId, next);
         if (tabId === app.activeTab) await loreRefBoard_renderFactionCircles(app, html);
@@ -254,7 +259,7 @@ async function loreRefBoard_manageFactionStandingTiersDialog(app, html) {
 
     let _savedTiers = null;
 
-    const _stPromise = DialogV2.wait({
+    const _stPromise = loreRefBoard_Dialog.wait({
         window: { title: game.i18n.localize("lore-reference-board.Faction.StandingTiers.Title") },
         classes: ["lore-rb-dialog"],
         position: { width: 520 },
@@ -266,9 +271,9 @@ async function loreRefBoard_manageFactionStandingTiersDialog(app, html) {
     });
 
     loreRefBoard_afterDialogRender(() => {
-        const listEl = document.getElementById(`lrt-st-list-${uid}`);
-        const addBtn = document.getElementById(`lrt-st-add-${uid}`);
-        const errorEl = document.getElementById(`lrt-st-error-${uid}`);
+        const listEl = loreRefBoard_byId(`lrt-st-list-${uid}`);
+        const addBtn = loreRefBoard_byId(`lrt-st-add-${uid}`);
+        const errorEl = loreRefBoard_byId(`lrt-st-error-${uid}`);
         if (!listEl || !addBtn || !errorEl) return false;
 
         const $ctx = $(listEl.closest("dialog") ?? listEl.parentElement);

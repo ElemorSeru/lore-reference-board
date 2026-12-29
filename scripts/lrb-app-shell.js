@@ -1,11 +1,11 @@
+import { loreRefBoard_Dialog } from "./compat.js";
 import { LoreRefBoardCastDirectoryApp } from "./cast-directory-app.js";
 import { loreRefBoard_MODULE_SCOPE } from "./module-init.js";
 import { loreRefBoard_addLayer, loreRefBoard_setActiveLayerId } from "./pin-layers.js";
 import { loreRefBoard_setSceneImageIndex } from "./scene-source.js";
 import { _loreRefBoard_getSetting, loreRefBoard_clearAllPinsForTab, loreRefBoard_deleteTab, loreRefBoard_loadPinsForTab, loreRefBoard_loadTabs, loreRefBoard_saveTabs } from "./storage.js";
-import { loreRefBoard_bindZoomControls, loreRefBoard_escapeHtml, loreRefBoard_pinChangePrompt, loreRefBoard_syncZoomBar } from "./utils.js";
-
-const { DialogV2 } = foundry.applications.api;
+import { loreRefBoard_sbDropTarget, loreRefBoard_sbOpenMenu } from "./switchboard-ui.js";
+import { loreRefBoard_bindZoomControls, loreRefBoard_escapeHtml, loreRefBoard_keepScroll, loreRefBoard_pinChangePrompt, loreRefBoard_syncZoomBar, loreRefBoard_viewOf } from "./utils.js";
 
 function loreRefBoard_syncMapZoomBar(html, scale) {
     loreRefBoard_syncZoomBar(html, scale, "#lr-zoom-slider", "#lr-zoom-label");
@@ -40,7 +40,7 @@ function loreRefBoard_applyTabRowLimit(app, html) {
         tabsEl.style.maxHeight = "";
         tabsEl.style.overflowY = "";
     }
-    tabsEl.scrollTop = app._tabStripScrollTop ?? 0;
+    loreRefBoard_keepScroll(tabsEl, app._stripPlace);
 }
 
 function loreRefBoard_applyReorderMode(app, html) {
@@ -113,7 +113,6 @@ function loreRefBoard_bindTabStrip(app, html) {
     html.find(".lr-tab[data-tabid]").off("click").on("click", async (ev) => {
         const tabId = ev.currentTarget.dataset.tabid;
         if (!tabId || tabId === app.activeTab) return;
-        app._tabStripScrollTop = html.find(".lr-tabs")[0]?.scrollTop ?? 0;
         app.activeTab = tabId;
         await app.render();
     });
@@ -144,6 +143,22 @@ function loreRefBoard_bindTabStrip(app, html) {
     });
 
     loreRefBoard_bindTabDragReorder(app, html);
+
+    html.find(".lr-tab--type-image[data-tabid]").each((_i, tabEl) => {
+        const tabId = tabEl.dataset.tabid;
+        const scope = { kind: "map", tabId };
+        tabEl.addEventListener("contextmenu", ev => {
+            if (app.reorderMode) return;
+            ev.preventDefault();
+            loreRefBoard_sbOpenMenu(scope, {
+                anchor: tabEl,
+                below: true,
+                reanchor: () => app.element?.querySelector(`.lr-tab[data-tabid="${CSS.escape(tabId)}"]`) ?? null,
+                actions: () => [{ id: "settings", icon: "fa-pen-to-square", label: game.i18n.localize("lore-reference-board.Toolbar.TabSettings"), run: () => loreRefBoard_openTabSettings(app, tabId) }],
+            });
+        });
+        loreRefBoard_sbDropTarget(tabEl, () => scope, { when: () => !app.reorderMode && !app._dragTabId });
+    });
 }
 
 function loreRefBoard_bindNewTab(app, html) {
@@ -213,7 +228,7 @@ function loreRefBoard_sizeLayerMenu(html) {
     if (!menu) return;
     const MAX_ITEMS = 10;
     const firstOpt = menu.querySelector(".lrt-layer-dd-opt");
-    const padTop = parseFloat(getComputedStyle(menu).paddingTop) || 0;
+    const padTop = parseFloat(loreRefBoard_viewOf(menu).getComputedStyle(menu).paddingTop) || 0;
     const rowH = firstOpt ? firstOpt.getBoundingClientRect().height + 2 : 30;
     const tenItems = Math.ceil(rowH * MAX_ITEMS + padTop);
 
@@ -245,7 +260,7 @@ function loreRefBoard_bindLayerBar(app, html) {
         await app.render();
     });
 
-    $(document).off("click.lrbLayerDD").on("click.lrbLayerDD", (ev) => {
+    $(html[0].ownerDocument).off("click.lrbLayerDD").on("click.lrbLayerDD", (ev) => {
         if (!toolbar.length || !toolbar.hasClass("lrt-dd-open")) return;
         if ($(ev.target).closest("#lrt-map-toolbar").length) return;
         toolbar.removeClass("lrt-dd-open");
@@ -283,7 +298,7 @@ function loreRefBoard_bindSceneBar(app, html) {
         await app.render();
     });
 
-    $(document).off("click.lrbSceneDD").on("click.lrbSceneDD", (ev) => {
+    $(html[0].ownerDocument).off("click.lrbSceneDD").on("click.lrbSceneDD", (ev) => {
         if (!toolbar.length || !toolbar.hasClass("lrt-scene-dd-open")) return;
         if ($(ev.target).closest("#lrt-map-toolbar").length) return;
         toolbar.removeClass("lrt-scene-dd-open");
@@ -292,25 +307,34 @@ function loreRefBoard_bindSceneBar(app, html) {
 }
 
 function loreRefBoard_bindTabSettings(app, html) {
-    html.find("#lr-tab-settings").off("click").on("click", async () => {
+    html.find("#lr-tab-settings").off("click").on("click", () => loreRefBoard_openTabSettings(app, app.activeTab));
+}
+
+async function loreRefBoard_openTabSettings(app, tabId) {
         const allTabs = await loreRefBoard_loadTabs();
-        const tab = allTabs.find((t) => t.id === app.activeTab);
+        const tab = allTabs.find((t) => t.id === tabId);
         if (!tab) return;
 
         const res = await app._tabSettingsDialog(tab);
         if (!res || res === "cancel") return;
 
         if (res?.action === "delete") {
-            const confirmed = await DialogV2.confirm({
+            const confirmed = await loreRefBoard_Dialog.confirm({
                 classes: ["lore-rb-dialog"],
+                position: { width: 400 },
                 window: { title: game.i18n.localize("lore-reference-board.TabSettings.DeleteTitle") },
-                content: `<p>${game.i18n.format("lore-reference-board.TabSettings.DeleteContent", { name: loreRefBoard_escapeHtml(tab.name) })}</p>`,
+                content: game.i18n.format("lore-reference-board.TabSettings.DeleteContent", { name: loreRefBoard_escapeHtml(tab.name) }),
                 rejectClose: false,
             });
             if (!confirmed) return;
 
-            const remaining = await loreRefBoard_deleteTab(app.activeTab);
-            app.activeTab = remaining[0]?.id ?? null;
+            if (!(await loreRefBoard_loadTabs()).some((t) => t.id === tabId)) {
+                ui.notifications.warn(game.i18n.localize("lore-reference-board.Tab.Gone"));
+                await app.render();
+                return;
+            }
+            const remaining = await loreRefBoard_deleteTab(tabId);
+            if (app.activeTab === tabId) app.activeTab = remaining[0]?.id ?? null;
             await app.render();
             return;
         }
@@ -321,23 +345,25 @@ function loreRefBoard_bindTabSettings(app, html) {
 
         const imageChanged = newImg && newImg !== (tab.img ?? "");
         if (imageChanged) {
-            const pins = await loreRefBoard_loadPinsForTab(app.activeTab);
-            let body = `<p>${game.i18n.localize("lore-reference-board.TabSettings.ReplaceMapContent")}</p>`;
-            body += `<p>${game.i18n.format("lore-reference-board.Pin.KeepClearBody", { count: pins.length })}</p>`;
-            const choice = await loreRefBoard_pinChangePrompt(game.i18n.localize("lore-reference-board.TabSettings.ReplaceMapTitle"), body);
-            if (choice === "cancel") return;
-            if (choice === "clear") await loreRefBoard_clearAllPinsForTab(app.activeTab);
+            const pins = await loreRefBoard_loadPinsForTab(tabId);
+            if (pins.length) {
+                const body = `<p>${game.i18n.format("lore-reference-board.Pin.KeepClearBody", { count: pins.length })}</p>`;
+                const choice = await loreRefBoard_pinChangePrompt(game.i18n.localize("lore-reference-board.TabSettings.ReplaceMapTitle"), body);
+                if (choice === "cancel") return;
+                if (choice === "clear" && (await loreRefBoard_loadTabs()).some((t) => t.id === tabId)) await loreRefBoard_clearAllPinsForTab(tabId);
+            }
         }
 
         const latest = await loreRefBoard_loadTabs();
-        const idx = latest.findIndex((t) => t.id === app.activeTab);
+        const idx = latest.findIndex((t) => t.id === tabId);
         if (idx !== -1) {
             latest[idx].name = newName;
             if (imageChanged) latest[idx].img = newImg;
             await loreRefBoard_saveTabs(latest);
+        } else {
+            ui.notifications.warn(game.i18n.localize("lore-reference-board.Tab.Gone"));
         }
         await app.render();
-    });
 }
 
-export { loreRefBoard_applyTabRowLimit, loreRefBoard_bindLayerBar, loreRefBoard_bindNewTab, loreRefBoard_bindSceneBar, loreRefBoard_bindTabSettings, loreRefBoard_bindTabStrip, loreRefBoard_bindToolbar, loreRefBoard_restoreWindowPos, loreRefBoard_syncMapZoomBar };
+export { loreRefBoard_openTabSettings, loreRefBoard_applyTabRowLimit, loreRefBoard_bindLayerBar, loreRefBoard_bindNewTab, loreRefBoard_bindSceneBar, loreRefBoard_bindTabSettings, loreRefBoard_bindTabStrip, loreRefBoard_bindToolbar, loreRefBoard_restoreWindowPos, loreRefBoard_syncMapZoomBar };

@@ -1,4 +1,4 @@
-import { loreRefBoard_isLegacyTheme } from "./compat.js";
+import { loreRefBoard_Dialog, loreRefBoard_isLegacyTheme, loreRefBoard_watchWindows } from "./compat.js";
 import { loreRefBoard_clearSearchCache, loreRefBoard_forceIndexAll } from "./search.js";
 
 const { DialogV2 } = foundry.applications.api;
@@ -8,14 +8,8 @@ console.log("[lore-reference-board] Loading...");
 // image and faction tabs flag
 window.PanzoomLoaded = typeof window.Panzoom !== "undefined";
 
-Hooks.once("init", () => {
-    if (typeof pdfjsLib !== "undefined") {
-        pdfjsLib.GlobalWorkerOptions.workerSrc =
-            "modules/lore-reference-board/scripts/libs/pdf.worker.min.js";
-    }
-});
-
 const loreRefBoard_MODULE_SCOPE = "lore-reference-board";
+const loreRefBoard_MODULE_ICON = "fas fa-theater-masks";
 
 // Default relationship types
 const loreRefBoard_DEFAULT_RELATIONSHIP_TYPES = [
@@ -45,14 +39,15 @@ const loreRefBoard_DEFAULT_STANDING_TIERS = [
 
 class LoreRefBoardClearCacheMenu extends foundry.applications.api.ApplicationV2 {
     async render() {
-        const confirmed = await DialogV2.confirm({
+        const confirmed = await loreRefBoard_Dialog.confirm({
             classes: ["lore-rb-dialog"],
+            position: { width: 400 },
             window: { title: game.i18n.localize("lore-reference-board.Settings.ClearCache.Title") },
             content: `<p>${game.i18n.localize("lore-reference-board.Settings.ClearCache.Confirm")}</p>`,
             rejectClose: false,
         });
         if (confirmed) {
-            loreRefBoard_clearSearchCache();
+            await loreRefBoard_clearSearchCache();
             ui.notifications.info(game.i18n.localize("lore-reference-board.Settings.ClearCache.Done"));
         }
     }
@@ -60,8 +55,9 @@ class LoreRefBoardClearCacheMenu extends foundry.applications.api.ApplicationV2 
 
 class LoreRefBoardIndexAllMenu extends foundry.applications.api.ApplicationV2 {
     async render() {
-        const confirmed = await DialogV2.confirm({
+        const confirmed = await loreRefBoard_Dialog.confirm({
             classes: ["lore-rb-dialog"],
+            position: { width: 400 },
             window: { title: game.i18n.localize("lore-reference-board.Settings.IndexAll.Title") },
             content: `<p>${game.i18n.localize("lore-reference-board.Settings.IndexAll.Confirm")}</p>`,
             rejectClose: false,
@@ -137,7 +133,13 @@ Hooks.once("init", () => {
     game.settings.register(loreRefBoard_MODULE_SCOPE, "relationshipTypes", { name: "Relationship Types", scope: "world", config: false, type: Object, default: loreRefBoard_DEFAULT_RELATIONSHIP_TYPES });
     game.settings.register(loreRefBoard_MODULE_SCOPE, "factionStandingTiers", { name: "Faction Standing Tiers", scope: "world", config: false, type: Object, default: loreRefBoard_DEFAULT_STANDING_TIERS });
     game.settings.register(loreRefBoard_MODULE_SCOPE, "factionStandingCollapsed", { name: "Faction Standing Collapsed", scope: "client", config: false, type: Object, default: {} });
+    game.settings.register(loreRefBoard_MODULE_SCOPE, "factionLineNames", { name: "Faction Line Names", scope: "client", config: false, type: Boolean, default: true });
     game.settings.register(loreRefBoard_MODULE_SCOPE, "activeLayers", { name: "Active Pin Layer Per Tab", scope: "client", config: false, type: Object, default: {} });
+    game.settings.register(loreRefBoard_MODULE_SCOPE, "switchboardMaps", { name: "Map Switchboards", scope: "world", config: false, type: Object, default: {} });
+    game.settings.register(loreRefBoard_MODULE_SCOPE, "switchboardPins", { name: "Pin Switchboards", scope: "world", config: false, type: Object, default: {} });
+    game.settings.register(loreRefBoard_MODULE_SCOPE, "switchboardImages", { name: "Image Switchboards", scope: "world", config: false, type: Object, default: {} });
+    game.settings.register(loreRefBoard_MODULE_SCOPE, "imageActors", { name: "Image Actor Links", scope: "world", config: false, type: Object, default: {} });
+    game.settings.register(loreRefBoard_MODULE_SCOPE, "switchboardOpen", { name: "Open Map Switchboards", scope: "client", config: false, type: Object, default: {} });
 
     // Maximum number of tab rows before the tab bar starts scrolling.
     game.settings.register(loreRefBoard_MODULE_SCOPE, "maxTabRows", {
@@ -183,7 +185,25 @@ Hooks.once("init", () => {
     }
 });
 
+const loreRefBoard_calmQuery = globalThis.matchMedia?.("(prefers-reduced-motion: reduce)");
+Hooks.once("setup", () => {
+    const apply = () => {
+        const calm = game.settings.get("core", "photosensitiveMode") === true || loreRefBoard_calmQuery?.matches === true;
+        document.body.classList.toggle("lrb-calm", calm);
+        for (const { window: win } of foundry.applications.detached?.windows?.values() ?? []) win.document.body.classList.toggle("lrb-calm", calm);
+    };
+    apply();
+    loreRefBoard_calmQuery?.addEventListener("change", apply);
+});
+
+// SVG filters are looked up in the detached window's document
+Hooks.on("openDetachedWindow", (id, win) => {
+    const defs = document.getElementById("lr-svg-filter-defs");
+    if (defs && !win.document.getElementById("lr-svg-filter-defs")) win.document.body.appendChild(win.document.importNode(defs, true));
+});
+
 Hooks.once("ready", () => {
+    loreRefBoard_watchWindows();
     if (loreRefBoard_isLegacyTheme()) document.body.classList.add("lrb-legacy-theme");
 
     if (document.getElementById("lr-svg-filter-defs")) return;
@@ -217,4 +237,10 @@ Hooks.once("ready", () => {
     document.body.appendChild(svg);
 });
 
-export { loreRefBoard_DEFAULT_RELATIONSHIP_TYPES, loreRefBoard_DEFAULT_STANDING_TIERS, loreRefBoard_MODULE_SCOPE };
+Hooks.on("renderDialogV2", (app) => {
+    if (!app.options.classes?.includes("lore-rb-dialog")) return;
+    app.element?.classList.add("themed", "theme-dark");
+    if (app.window?.icon) app.window.icon.className = `window-icon fa-fw ${loreRefBoard_MODULE_ICON}`;
+});
+
+export { loreRefBoard_DEFAULT_RELATIONSHIP_TYPES, loreRefBoard_DEFAULT_STANDING_TIERS, loreRefBoard_MODULE_ICON, loreRefBoard_MODULE_SCOPE };

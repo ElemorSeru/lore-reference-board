@@ -39,10 +39,12 @@
                                     <i class="fas fa-image"></i> {{localize "lore-reference-board.Cast.OpenPinPreview"}}
                                 </div>
                                 {{/if}}
+                                {{#if this.src}}
                                 <div class="lrt-threads-overflow-item lrcd-tile-menu-item" data-act="show-players" role="button" tabindex="0">
                                     <i class="fas fa-eye"></i> {{localize "lore-reference-board.Cast.ShowPlayers"}}
                                 </div>
                                 <div class="lrt-threads-overflow-divider"></div>
+                                {{/if}}
                                 <div class="lrt-threads-overflow-item lrcd-tile-menu-item" data-act="delete" role="button" tabindex="0">
                                     <i class="fas fa-trash"></i> {{localize "lore-reference-board.Cast.DeleteTitle"}}
                                 </div>

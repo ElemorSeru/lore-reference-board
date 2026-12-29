@@ -1,40 +1,41 @@
+import { loreRefBoard_Dialog, loreRefBoard_find } from "./compat.js";
 import { loreRefBoard_FACTION_CIRCLE_DEFAULT_RADIUS } from "./faction-circles.js";
-import { loreRefBoard_loadFactionDataForTab, loreRefBoard_loadRelationshipTypes, loreRefBoard_saveFactionDataForTab, loreRefBoard_saveRelationshipTypes } from "./storage.js";
-import { loreRefBoard_LINE_DASH, loreRefBoard_afterDialogRender, loreRefBoard_escapeHtml, loreRefBoard_lineDashArray, loreRefBoard_offsetLineEndpoints } from "./utils.js";
+import { loreRefBoard_factionLineLayout } from "./faction-layout.js";
+import { loreRefBoard_getFactionLineNames, loreRefBoard_loadFactionDataForTab, loreRefBoard_loadRelationshipTypes, loreRefBoard_saveFactionDataForTab, loreRefBoard_saveRelationshipTypes, loreRefBoard_setFactionLineNames } from "./storage.js";
+import { loreRefBoard_LINE_DASH, loreRefBoard_afterDialogRender, loreRefBoard_escapeHtml, loreRefBoard_lineDashArray } from "./utils.js";
 
-const { DialogV2 } = foundry.applications.api;
-
-const loreRefBoard_FACTION_REL_LINE_WIDTH = 3;
-const loreRefBoard_FACTION_REL_HIT_WIDTH = 14;
 const loreRefBoard_FACTION_REL_DEFAULT_COLOR = "#888888";
+const loreRefBoard_FACTION_REL_CAP_SIZE = 7;
 
 function _loreRefBoard_factionStyleLabelKey(style) {
     return { solid: "Solid", dashed: "Dashed", dotted: "Dotted", "dash-dot": "DashDot" }[style] ?? "Solid";
-}
-
-function _loreRefBoard_trimToFactionCircleEdge(cx, cy, r, towardX, towardY) {
-    const dx = towardX - cx;
-    const dy = towardY - cy;
-    const len = Math.hypot(dx, dy) || 1;
-    return { x: cx + (dx / len) * r, y: cy + (dy / len) * r };
 }
 
 function _loreRefBoard_factionRelGroupKey(a, b) {
     return [a, b].sort().join("::");
 }
 
-async function loreRefBoard_renderFactionRelationships(app, html) {
-    const svg = html.find("#lrt-faction-lines")[0];
-    if (!svg) return;
+function _loreRefBoard_factionSvgEl(doc, tag, className) {
+    const el = doc.createElementNS("http://www.w3.org/2000/svg", tag);
+    el.setAttribute("class", className);
+    return el;
+}
 
-    svg.innerHTML = "";
+async function loreRefBoard_renderFactionRelationships(app, html) {
+    const canvasEl = html.find("#lrt-faction-canvas")[0];
+    const svg = html.find("#lrt-faction-lines")[0];
+    const names = html.find("#lrt-faction-line-names")[0];
+    if (!canvasEl || !svg || !names) return;
 
     const data = await loreRefBoard_loadFactionDataForTab(app.activeTab);
     const types = await loreRefBoard_loadRelationshipTypes();
-    const circles = data.circles;
+
+    svg.innerHTML = "";
+    names.innerHTML = "";
+    _loreRefBoard_clearFactionFocus(app, canvasEl);
 
     app._faction.circleGeom = new Map();
-    for (const c of circles) {
+    for (const c of data.circles) {
         app._faction.circleGeom.set(c.id, { x: c.x, y: c.y, r: c.r ?? loreRefBoard_FACTION_CIRCLE_DEFAULT_RADIUS });
     }
     app._faction.relLines = [];
@@ -46,80 +47,122 @@ async function loreRefBoard_renderFactionRelationships(app, html) {
         groups.get(key).push(rel);
     }
 
+    const doc = svg.ownerDocument;
     for (const rels of groups.values()) {
         const total = rels.length;
         rels.forEach((rel, index) => {
-            const from = circles.find((c) => c.id === rel.from);
-            const to = circles.find((c) => c.id === rel.to);
-            if (!from || !to) return;
+            if (!app._faction.circleGeom.has(rel.from) || !app._faction.circleGeom.has(rel.to)) return;
 
             const type = types.find((t) => t.id === rel.typeId);
             const color = type?.color || loreRefBoard_FACTION_REL_DEFAULT_COLOR;
-            const dash = loreRefBoard_lineDashArray(type?.lineStyle);
 
-            const fromR = from.r ?? loreRefBoard_FACTION_CIRCLE_DEFAULT_RADIUS;
-            const toR = to.r ?? loreRefBoard_FACTION_CIRCLE_DEFAULT_RADIUS;
-            const e1 = _loreRefBoard_trimToFactionCircleEdge(from.x, from.y, fromR, to.x, to.y);
-            const e2 = _loreRefBoard_trimToFactionCircleEdge(to.x, to.y, toR, from.x, from.y);
-            const offset = loreRefBoard_offsetLineEndpoints(e1.x, e1.y, e2.x, e2.y, index, total, 10);
-
-            const g = document.createElementNS("http://www.w3.org/2000/svg", "g");
-            g.setAttribute("class", "lrt-faction-rel-line");
+            const g = _loreRefBoard_factionSvgEl(doc, "g", "lrt-faction-rel-line");
             g.setAttribute("data-relid", rel.id);
+            g.style.setProperty("--lrt-faction-line", color);
 
-            const hit = document.createElementNS("http://www.w3.org/2000/svg", "line");
-            hit.setAttribute("class", "lrt-faction-rel-line-hit");
-            hit.setAttribute("x1", offset.x1);
-            hit.setAttribute("y1", offset.y1);
-            hit.setAttribute("x2", offset.x2);
-            hit.setAttribute("y2", offset.y2);
-            hit.setAttribute("stroke-width", loreRefBoard_FACTION_REL_HIT_WIDTH);
-
-            const visible = document.createElementNS("http://www.w3.org/2000/svg", "line");
-            visible.setAttribute("class", "lrt-faction-rel-line-visible");
-            visible.setAttribute("x1", offset.x1);
-            visible.setAttribute("y1", offset.y1);
-            visible.setAttribute("x2", offset.x2);
-            visible.setAttribute("y2", offset.y2);
-            visible.setAttribute("stroke", color);
-            visible.setAttribute("stroke-width", loreRefBoard_FACTION_REL_LINE_WIDTH);
-            visible.setAttribute("stroke-dasharray", dash);
-
-            g.appendChild(hit);
-            g.appendChild(visible);
+            const hit = _loreRefBoard_factionSvgEl(doc, "line", "lrt-faction-rel-line-hit");
+            const casing = _loreRefBoard_factionSvgEl(doc, "line", "lrt-faction-rel-line-casing");
+            const visible = _loreRefBoard_factionSvgEl(doc, "line", "lrt-faction-rel-line-visible");
+            visible.setAttribute("stroke-dasharray", loreRefBoard_lineDashArray(type?.lineStyle));
+            const caps = [0, 1].map(() => {
+                const cap = _loreRefBoard_factionSvgEl(doc, "rect", "lrt-faction-rel-line-cap");
+                cap.setAttribute("width", loreRefBoard_FACTION_REL_CAP_SIZE);
+                cap.setAttribute("height", loreRefBoard_FACTION_REL_CAP_SIZE);
+                return cap;
+            });
+            g.append(hit, casing, visible, ...caps);
             svg.appendChild(g);
 
-            app._faction.relLines.push({ relId: rel.id, fromId: rel.from, toId: rel.to, index, total, hitEl: hit, visibleEl: visible });
+            const name = doc.createElement("div");
+            name.className = "lrt-faction-rel-name";
+            name.dataset.relid = rel.id;
+            name.style.setProperty("--lrt-faction-line", color);
+            name.textContent = type?.label ?? "";
+            names.appendChild(name);
+
+            app._faction.relLines.push({ relId: rel.id, fromId: rel.from, toId: rel.to, index, total, groupEl: g, lineEls: [hit, casing, visible], capEls: caps, nameEl: name });
         });
     }
 
+    for (const line of app._faction.relLines) {
+        line.w = line.nameEl.offsetWidth;
+        line.h = line.nameEl.offsetHeight;
+    }
+    _loreRefBoard_placeFactionLines(app);
     _loreRefBoard_bindFactionRelationshipEvents(app, html);
+}
+
+function _loreRefBoard_placeFactionLines(app) {
+    const lines = app._faction.relLines;
+    const laid = loreRefBoard_factionLineLayout(app._faction.circleGeom, lines);
+    const n = (v) => Math.round(v * 10) / 10;
+    const half = loreRefBoard_FACTION_REL_CAP_SIZE / 2;
+
+    lines.forEach((line, i) => {
+        const at = laid[i];
+        if (!at) return;
+
+        const spot = [at.x1, at.y1, at.x2, at.y2, at.lx, at.ly].map(n).join(" ");
+        if (spot === line.spot) return;
+        line.spot = spot;
+
+        for (const el of line.lineEls) {
+            el.setAttribute("x1", n(at.x1));
+            el.setAttribute("y1", n(at.y1));
+            el.setAttribute("x2", n(at.x2));
+            el.setAttribute("y2", n(at.y2));
+        }
+        [[at.x1, at.y1], [at.x2, at.y2]].forEach(([x, y], end) => {
+            const cap = line.capEls[end];
+            cap.setAttribute("x", n(x - half));
+            cap.setAttribute("y", n(y - half));
+            cap.setAttribute("transform", `rotate(45 ${n(x)} ${n(y)})`);
+        });
+        line.nameEl.style.left = `${n(at.lx)}px`;
+        line.nameEl.style.top = `${n(at.ly)}px`;
+    });
 }
 
 function _loreRefBoard_updateRelationshipLinesForCircle(app, circleId, newX, newY, newR) {
     if (!app._faction.circleGeom || !app._faction.relLines) return;
     app._faction.circleGeom.set(circleId, { x: newX, y: newY, r: newR });
+    _loreRefBoard_placeFactionLines(app);
+}
 
-    for (const line of app._faction.relLines) {
-        if (line.fromId !== circleId && line.toId !== circleId) continue;
+function _loreRefBoard_clearFactionFocus(app, canvasEl) {
+    app._faction.focus = null;
+    canvasEl.classList.remove("lrt-faction-canvas--focus", "lrt-faction-canvas--focus-line");
+    canvasEl.querySelectorAll(".lrt-faction-lit").forEach((el) => el.classList.remove("lrt-faction-lit"));
+}
 
-        const from = app._faction.circleGeom.get(line.fromId);
-        const to = app._faction.circleGeom.get(line.toId);
-        if (!from || !to) continue;
+function _loreRefBoard_focusFaction(app, canvasEl, target) {
+    const rel = target.closest(".lrt-faction-rel-line, .lrt-faction-rel-name");
+    const circle = rel ? null : target.closest(".lrt-faction-circle");
+    const key = rel ? `rel:${rel.dataset.relid}` : circle ? `circle:${circle.dataset.circleid}` : null;
+    if (key === app._faction.focus) return;
 
-        const e1 = _loreRefBoard_trimToFactionCircleEdge(from.x, from.y, from.r, to.x, to.y);
-        const e2 = _loreRefBoard_trimToFactionCircleEdge(to.x, to.y, to.r, from.x, from.y);
-        const offset = loreRefBoard_offsetLineEndpoints(e1.x, e1.y, e2.x, e2.y, line.index, line.total, 10);
+    _loreRefBoard_clearFactionFocus(app, canvasEl);
+    if (!key || canvasEl.classList.contains("lrt-faction-canvas--dragging")) return;
 
-        line.hitEl.setAttribute("x1", offset.x1);
-        line.hitEl.setAttribute("y1", offset.y1);
-        line.hitEl.setAttribute("x2", offset.x2);
-        line.hitEl.setAttribute("y2", offset.y2);
-        line.visibleEl.setAttribute("x1", offset.x1);
-        line.visibleEl.setAttribute("y1", offset.y1);
-        line.visibleEl.setAttribute("x2", offset.x2);
-        line.visibleEl.setAttribute("y2", offset.y2);
+    const circleId = circle?.dataset.circleid;
+    const lit = new Set(circle ? [circleId] : []);
+    for (const line of app._faction.relLines ?? []) {
+        if (rel ? line.relId !== rel.dataset.relid : line.fromId !== circleId && line.toId !== circleId) continue;
+        lit.add(line.fromId);
+        lit.add(line.toId);
+        line.groupEl.classList.add("lrt-faction-lit");
+        line.nameEl.classList.add("lrt-faction-lit");
     }
+    for (const el of canvasEl.querySelectorAll(".lrt-faction-circle")) {
+        el.classList.toggle("lrt-faction-lit", lit.has(el.dataset.circleid));
+    }
+    canvasEl.classList.add("lrt-faction-canvas--focus");
+    canvasEl.classList.toggle("lrt-faction-canvas--focus-line", !!rel);
+    app._faction.focus = key;
+}
+
+function loreRefBoard_showFactionLineLabels(html) {
+    html.find("#lrt-faction-canvas").toggleClass("lrt-faction-canvas--names-hover", !loreRefBoard_getFactionLineNames());
 }
 
 function loreRefBoard_toggleFactionRelationshipMode(app, html) {
@@ -149,6 +192,7 @@ async function _loreRefBoard_handleCircleRelClick(app, html, circleId) {
 
     const fromId = app._faction.relFirst;
     const toId = circleId;
+    const tabId = app.activeTab;
 
     html.find(".lrt-faction-circle--rel-selected").removeClass("lrt-faction-circle--rel-selected");
     app._faction.relFirst = null;
@@ -162,10 +206,14 @@ async function _loreRefBoard_handleCircleRelClick(app, html, circleId) {
     const result = await _loreRefBoard_factionRelationshipDialog(types, null);
     if (!result || result === "cancel") return;
 
-    const data = await loreRefBoard_loadFactionDataForTab(app.activeTab);
+    const data = await loreRefBoard_loadFactionDataForTab(tabId);
+    if (![fromId, toId].every(id => (data.circles ?? []).some(c => c.id === id))) {
+        ui.notifications.warn(game.i18n.localize("lore-reference-board.Faction.Circle.Settings.Gone"));
+        return;
+    }
     data.relationships.push({ id: foundry.utils.randomID(), from: fromId, to: toId, typeId: result.typeId });
-    await loreRefBoard_saveFactionDataForTab(app.activeTab, data);
-    await loreRefBoard_renderFactionRelationships(app, html);
+    await loreRefBoard_saveFactionDataForTab(tabId, data);
+    if (app.activeTab === tabId) await loreRefBoard_renderFactionRelationships(app, html);
 }
 
 async function _loreRefBoard_factionRelationshipDialog(types, existing) {
@@ -173,7 +221,7 @@ async function _loreRefBoard_factionRelationshipDialog(types, existing) {
     const selectId = `lrt-faction-rel-type-${uid}`;
 
     const options = types.map((t) =>
-        `<option value="${t.id}" ${existing?.typeId === t.id ? "selected" : ""}>${loreRefBoard_escapeHtml(t.label)}</option>`
+        `<option value="${loreRefBoard_escapeHtml(t.id)}" ${existing?.typeId === t.id ? "selected" : ""}>${loreRefBoard_escapeHtml(t.label)}</option>`
     ).join("");
 
     const content = `
@@ -203,7 +251,7 @@ async function _loreRefBoard_factionRelationshipDialog(types, existing) {
     if (existing) _btns.push({ action: "delete", label: game.i18n.localize("lore-reference-board.Faction.Relationship.BtnDelete"), callback: () => ({ action: "delete" }) });
     _btns.push({ action: "cancel", label: game.i18n.localize("lore-reference-board.Common.Cancel") });
 
-    return DialogV2.wait({
+    return loreRefBoard_Dialog.wait({
         window: { title: game.i18n.localize("lore-reference-board.Faction.Relationship.Title") },
         classes: ["lore-rb-dialog"],
         position: { width: 360 },
@@ -213,32 +261,39 @@ async function _loreRefBoard_factionRelationshipDialog(types, existing) {
     }).then(r => r ?? "cancel");
 }
 
+async function _loreRefBoard_editFactionRelationship(app, html, relId) {
+    const tabId = app.activeTab;
+
+    const data = await loreRefBoard_loadFactionDataForTab(tabId);
+    const rel = data.relationships.find((r) => r.id === relId);
+    if (!rel) return;
+
+    const types = await loreRefBoard_loadRelationshipTypes();
+    const result = await _loreRefBoard_factionRelationshipDialog(types, rel);
+    if (!result || result === "cancel") return;
+
+    const fresh = await loreRefBoard_loadFactionDataForTab(tabId);
+    if (result.action === "delete") {
+        fresh.relationships = fresh.relationships.filter((r) => r.id !== relId);
+    } else {
+        const r = fresh.relationships.find((r) => r.id === relId);
+        if (r) r.typeId = result.typeId;
+    }
+    await loreRefBoard_saveFactionDataForTab(tabId, fresh);
+    if (app.activeTab === tabId) await loreRefBoard_renderFactionRelationships(app, html);
+}
+
 function _loreRefBoard_bindFactionRelationshipEvents(app, html) {
-    const svg = html.find("#lrt-faction-lines")[0];
-    if (!svg) return;
+    const canvasEl = html.find("#lrt-faction-canvas")[0];
+    if (!canvasEl) return;
 
-    $(svg).off(".lrtfactionrel").on("click.lrtfactionrel", ".lrt-faction-rel-line", async function (ev) {
-        ev.stopPropagation();
-        const relId = this.dataset.relid;
-
-        const data = await loreRefBoard_loadFactionDataForTab(app.activeTab);
-        const rel = data.relationships.find((r) => r.id === relId);
-        if (!rel) return;
-
-        const types = await loreRefBoard_loadRelationshipTypes();
-        const result = await _loreRefBoard_factionRelationshipDialog(types, rel);
-        if (!result || result === "cancel") return;
-
-        const fresh = await loreRefBoard_loadFactionDataForTab(app.activeTab);
-        if (result.action === "delete") {
-            fresh.relationships = fresh.relationships.filter((r) => r.id !== relId);
-        } else {
-            const r = fresh.relationships.find((r) => r.id === relId);
-            if (r) r.typeId = result.typeId;
-        }
-        await loreRefBoard_saveFactionDataForTab(app.activeTab, fresh);
-        await loreRefBoard_renderFactionRelationships(app, html);
-    });
+    $(canvasEl).off(".lrtfactionrel")
+        .on("click.lrtfactionrel", ".lrt-faction-rel-line, .lrt-faction-rel-name", async function (ev) {
+            ev.stopPropagation();
+            await _loreRefBoard_editFactionRelationship(app, html, this.dataset.relid);
+        })
+        .on("mouseover.lrtfactionrel", (ev) => _loreRefBoard_focusFaction(app, canvasEl, ev.target))
+        .on("mouseleave.lrtfactionrel", () => _loreRefBoard_clearFactionFocus(app, canvasEl));
 }
 
 function _loreRefBoard_factionRelTypeRowHtml(type) {
@@ -247,10 +302,10 @@ function _loreRefBoard_factionRelTypeRowHtml(type) {
     ).join("");
 
     return `
-      <div class="lrt-faction-reltype-row" data-typeid="${type.id}">
+      <div class="lrt-faction-reltype-row" data-typeid="${loreRefBoard_escapeHtml(type.id)}">
         <input type="text" name="label" value="${loreRefBoard_escapeHtml(type.label)}" placeholder="${game.i18n.localize("lore-reference-board.Faction.RelationshipTypes.LabelName")}" />
         <select name="lineStyle">${styleOptions}</select>
-        <input type="color" name="color" value="${type.color || loreRefBoard_FACTION_REL_DEFAULT_COLOR}" />
+        <input type="color" name="color" value="${loreRefBoard_escapeHtml(type.color || loreRefBoard_FACTION_REL_DEFAULT_COLOR)}" />
         <button type="button" class="lrt-faction-reltype-remove" title="${game.i18n.localize("lore-reference-board.Faction.RelationshipTypes.BtnDeleteType")}">
           <i class="fas fa-trash"></i>
         </button>
@@ -280,6 +335,13 @@ async function loreRefBoard_manageFactionRelationshipTypesDialog(app, html) {
 
     const content = `
       <form>
+        <div class="lrt-faction-reltype-labels">
+          <label>
+            <input type="checkbox" name="showLabels"${loreRefBoard_getFactionLineNames() ? " checked" : ""} />
+            <span>${game.i18n.localize("lore-reference-board.Faction.RelationshipTypes.ShowLabels")}</span>
+          </label>
+          <p>${game.i18n.localize("lore-reference-board.Faction.RelationshipTypes.ShowLabelsHint")}</p>
+        </div>
         <div class="lrt-faction-reltype-list">
           ${types.map(_loreRefBoard_factionRelTypeRowHtml).join("")}
         </div>
@@ -289,7 +351,7 @@ async function loreRefBoard_manageFactionRelationshipTypesDialog(app, html) {
       </form>
     `;
 
-    const _relTypePromise = DialogV2.wait({
+    const _relTypePromise = loreRefBoard_Dialog.wait({
         window: { title: game.i18n.localize("lore-reference-board.Faction.RelationshipTypes.Title") },
         classes: ["lore-rb-dialog"],
         position: { width: 480 },
@@ -301,7 +363,7 @@ async function loreRefBoard_manageFactionRelationshipTypesDialog(app, html) {
                 default: true,
                 callback: (_ev, btn) => {
                     const $dlg = $(btn.closest("dialog"));
-                    return _loreRefBoard_collectFactionRelTypeRows($dlg);
+                    return { types: _loreRefBoard_collectFactionRelTypeRows($dlg), labels: $dlg.find('[name="showLabels"]').prop("checked") };
                 },
             },
             { action: "cancel", label: game.i18n.localize("lore-reference-board.Common.Cancel") },
@@ -310,7 +372,7 @@ async function loreRefBoard_manageFactionRelationshipTypesDialog(app, html) {
     });
 
     loreRefBoard_afterDialogRender(() => {
-        const addBtn = document.querySelector(".lrt-faction-reltype-add");
+        const addBtn = loreRefBoard_find(".lrt-faction-reltype-add");
         if (!addBtn) return false;
         const $dlg = $(addBtn.closest("dialog"));
         const $list = $dlg.find(".lrt-faction-reltype-list");
@@ -329,8 +391,10 @@ async function loreRefBoard_manageFactionRelationshipTypesDialog(app, html) {
 
     if (!result || result === "cancel") return;
 
-    await loreRefBoard_saveRelationshipTypes(result);
+    await loreRefBoard_setFactionLineNames(result.labels);
+    loreRefBoard_showFactionLineLabels(html);
+    await loreRefBoard_saveRelationshipTypes(result.types);
     await loreRefBoard_renderFactionRelationships(app, html);
 }
 
-export { _loreRefBoard_handleCircleRelClick, _loreRefBoard_updateRelationshipLinesForCircle, loreRefBoard_manageFactionRelationshipTypesDialog, loreRefBoard_renderFactionRelationships, loreRefBoard_toggleFactionRelationshipMode };
+export { _loreRefBoard_clearFactionFocus, _loreRefBoard_handleCircleRelClick, _loreRefBoard_updateRelationshipLinesForCircle, loreRefBoard_manageFactionRelationshipTypesDialog, loreRefBoard_renderFactionRelationships, loreRefBoard_showFactionLineLabels, loreRefBoard_toggleFactionRelationshipMode };

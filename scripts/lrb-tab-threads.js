@@ -1,9 +1,8 @@
+import { loreRefBoard_Dialog, loreRefBoard_byId } from "./compat.js";
 import { loreRefBoard_enrichJournalPage, loreRefBoard_getJournalPages, loreRefBoard_resolveJournalRef, loreRefBoard_wirePageNav } from "./journal-helpers.js";
 import { loreRefBoard_LAYER_PALETTE } from "./pin-layers.js";
-import { loreRefBoard_loadThreadsForTab, loreRefBoard_saveThreadsForTab } from "./storage.js";
-import { loreRefBoard_afterDialogRender, loreRefBoard_escapeHtml } from "./utils.js";
-
-const { DialogV2 } = foundry.applications.api;
+import { loreRefBoard_loadThreadsForTab, loreRefBoard_rehomeThreads, loreRefBoard_saveThreadsForTab } from "./storage.js";
+import { loreRefBoard_afterDialogRender, loreRefBoard_escapeHtml, loreRefBoard_keepScroll, loreRefBoard_viewOf } from "./utils.js";
 
 const loreRefBoard_THREADS_STATUSES = ["seed", "active", "resolved", "abandoned"];
 const loreRefBoard_THREADS_STYLES = ["bar", "clock", "pips"];
@@ -54,21 +53,27 @@ async function loreRefBoard_setupThreadsView(host) {
     const loaded = await host.load();
     let groups = loaded.groups.map(_loreRefBoard_normalizeThreadGroup);
     let rows = loaded.rows.map(_loreRefBoard_normalizeThreadRow);
+    ({ groups, rows } = loreRefBoard_rehomeThreads({ groups, rows }));
+    let base = foundry.utils.deepClone({ groups, rows });
+
+    const save = async () => {
+        const was = base;
+        base = foundry.utils.deepClone({ groups, rows });
+        try { await host.save(base, was); }
+        catch (err) { base = was; throw err; }
+    };
 
     st._threadsFilter = st._threadsFilter ?? "all";
     st._threadsExpanded = st._threadsExpanded ?? new Set();
     st._threadsGroupCollapsed = st._threadsGroupCollapsed ?? new Set();
     st._threadsGroupRenamingId = st._threadsGroupRenamingId ?? null;
 
-    const rerender = async () => {
-        st._threadsScrollTop = pane.querySelector(".lrt-threads-list")?.scrollTop ?? 0;
-        await host.requestRender();
-    };
+    const rerender = () => host.requestRender();
 
     const persistAndRefresh = async () => {
         rows.sort((a, b) => a.sort - b.sort);
         groups.sort((a, b) => a.sort - b.sort);
-        await host.save({ groups, rows });
+        await save();
         await rerender();
     };
 
@@ -81,7 +86,7 @@ async function loreRefBoard_setupThreadsView(host) {
         const rect = listEl.getBoundingClientRect();
         let shift = 0;
         if (rect.left < pad) shift = pad - rect.left;
-        else if (rect.right > window.innerWidth - pad) shift = (window.innerWidth - pad) - rect.right;
+        else if (rect.right > loreRefBoard_viewOf(listEl).innerWidth - pad) shift = (loreRefBoard_viewOf(listEl).innerWidth - pad) - rect.right;
         if (shift !== 0) listEl.style.transform = `translateX(calc(-50% + ${shift}px))`;
     };
 
@@ -139,7 +144,7 @@ async function loreRefBoard_setupThreadsView(host) {
 
         if (style === "pips") {
             const pips = [];
-            for (let i = 1; i <= row.max; i++) {
+            for (let i = 1; i <= Math.min(row.max, 500); i++) {
                 const filled = i <= row.current;
                 const isMilestone = row.milestones.some(m => m.at === i);
                 pips.push(`<span class="lrt-threads-pip${filled ? " is-filled" : ""}${isMilestone ? " is-milestone" : ""}"></span>`);
@@ -203,7 +208,7 @@ async function loreRefBoard_setupThreadsView(host) {
 
         if (row.kind === "tracker") {
             return `
-              <div class="lrt-threads-row lrt-threads-row--tracker lrt-threads-status-${row.status}${expanded ? " is-expanded" : ""}" data-row-id="${row.id}" draggable="true">
+              <div class="lrt-threads-row lrt-threads-row--tracker lrt-threads-status-${row.status}${expanded ? " is-expanded" : ""}" data-row-id="${esc(row.id)}" draggable="true">
                 <div class="lrt-threads-row-top">
                   <span class="lrt-threads-title">${esc(row.title)}</span>
                   ${statusSelectHtml(row)}
@@ -221,7 +226,7 @@ async function loreRefBoard_setupThreadsView(host) {
 
         const linkChip = row.links[0] ? await journalChipHtml(row.links[0], row.id) : "";
         return `
-          <div class="lrt-threads-row lrt-threads-row--thread lrt-threads-status-${row.status}${expanded ? " is-expanded" : ""}" data-row-id="${row.id}" draggable="true">
+          <div class="lrt-threads-row lrt-threads-row--thread lrt-threads-status-${row.status}${expanded ? " is-expanded" : ""}" data-row-id="${esc(row.id)}" draggable="true">
             <div class="lrt-threads-row-top">
               <span class="lrt-threads-title">${esc(row.title)}</span>
               ${statusSelectHtml(row)}
@@ -249,7 +254,7 @@ async function loreRefBoard_setupThreadsView(host) {
             ? `<input type="text" class="lrt-threads-group-name" draggable="false" value="${esc(g.name)}" />`
             : `<span class="lrt-threads-group-name-label">${esc(g.name)}</span>`;
         return `
-          <div class="lrt-threads-group${collapsed ? " is-collapsed" : ""}" data-group-id="${g.id}" draggable="true" style="--lrt-group-color:${esc(g.color)}">
+          <div class="lrt-threads-group${collapsed ? " is-collapsed" : ""}" data-group-id="${esc(g.id)}" draggable="true" style="--lrt-group-color:${esc(g.color)}">
             <div class="lrt-threads-group-header">
               <i class="fas fa-chevron-down lrt-threads-group-caret" data-act="group-toggle"></i>
               <input type="color" class="lrt-threads-group-color" draggable="false" value="${esc(g.color)}" title="${esc(L("GroupColorTitle"))}" />
@@ -306,6 +311,7 @@ async function loreRefBoard_setupThreadsView(host) {
       <div class="lrt-threads-list">${rowsHtml}</div>`;
 
     const list = pane.querySelector(".lrt-threads-list");
+    loreRefBoard_keepScroll(list, host.place);
     if (st._threadsPendingFocusGroupId) {
         const targetId = st._threadsPendingFocusGroupId;
         st._threadsPendingFocusGroupId = null;
@@ -316,8 +322,6 @@ async function loreRefBoard_setupThreadsView(host) {
             input?.focus();
             input?.select();
         }
-    } else if (list) {
-        list.scrollTop = st._threadsScrollTop ?? 0;
     }
 
     const buildJournalPanelHtml = async (link) => {
@@ -385,7 +389,7 @@ async function loreRefBoard_setupThreadsView(host) {
           <div>
             <label style="display:block;margin-bottom:4px;font-weight:bold">${esc(L("LabelMilestones"))}</label>
             <div id="${milestonesListId}">${(existing?.milestones ?? []).map(m => milestoneRowHtml(m)).join("")}</div>
-            <button type="button" class="lrt-layer-mini-btn" id="tt-ms-add-${uid}" style="margin-top:6px"><i class="fas fa-plus"></i> ${esc(L("BtnAddMilestone"))}</button>
+            <button type="button" class="lrt-layer-mini-btn lrt-layer-mini-btn--add" id="tt-ms-add-${uid}" style="margin-top:6px"><i class="fas fa-plus"></i> ${esc(L("BtnAddMilestone"))}</button>
           </div>`;
 
         const journalColId = `tt-journal-col-${uid}`;
@@ -425,7 +429,7 @@ async function loreRefBoard_setupThreadsView(host) {
 
         const kindLabel = L(isTracker ? "KindTracker" : "KindThread");
 
-        const waitPromise = DialogV2.wait({
+        const waitPromise = loreRefBoard_Dialog.wait({
             window: { title: F(existing ? "EditTitle" : "NewTitle", { kind: kindLabel }) },
             classes: ["lore-rb-dialog"],
             position: { width: isTracker ? 460 : 780 },
@@ -463,8 +467,8 @@ async function loreRefBoard_setupThreadsView(host) {
         });
 
         loreRefBoard_afterDialogRender(() => {
-            const addBtn = document.getElementById(`tt-ms-add-${uid}`);
-            const list2 = document.getElementById(milestonesListId);
+            const addBtn = loreRefBoard_byId(`tt-ms-add-${uid}`);
+            const list2 = loreRefBoard_byId(milestonesListId);
             if (isTracker && addBtn && list2) {
                 addBtn.addEventListener("click", () => {
                     list2.insertAdjacentHTML("beforeend", milestoneRowHtml());
@@ -477,7 +481,7 @@ async function loreRefBoard_setupThreadsView(host) {
             }
 
             if (!isTracker) {
-                const col = document.getElementById(journalColId);
+                const col = loreRefBoard_byId(journalColId);
                 if (!col) return true;
 
                 // Rewired after every innerHTML swap since these get replaced each time.
@@ -532,7 +536,7 @@ async function loreRefBoard_setupThreadsView(host) {
     };
 
     const askKind = async () => {
-        const result = await DialogV2.wait({
+        const result = await loreRefBoard_Dialog.wait({
             window: { title: L("NewPickTitle") },
             classes: ["lore-rb-dialog"],
             position: { width: 380 },
@@ -584,7 +588,7 @@ async function loreRefBoard_setupThreadsView(host) {
         const newGroup = _loreRefBoard_normalizeThreadGroup({ name: L("DefaultFolderName"), sort: maxTopSort() + 1 }, groups.length);
         groups.push(newGroup);
         groups.sort((a, b) => a.sort - b.sort);
-        await host.save({ groups, rows });
+        await save();
         st._threadsPendingFocusGroupId = newGroup.id;
         await host.requestRender();
     });
@@ -673,10 +677,11 @@ async function loreRefBoard_setupThreadsView(host) {
             ev.stopPropagation();
             closeGroupMenu();
             const childCount = rows.filter(r => r.groupId === groupId).length;
-            const confirmed = await DialogV2.confirm({
+            const confirmed = await loreRefBoard_Dialog.confirm({
                 classes: ["lore-rb-dialog"],
+                position: { width: 400 },
                 window: { title: L("DeleteFolderTitle") },
-                content: `<p>${F("DeleteFolderConfirm", { name: esc(g.name), count: childCount })}</p>`,
+                content: F("DeleteFolderConfirm", { name: esc(g.name), count: childCount }),
                 yes: { action: "delete", icon: "fas fa-trash" },
                 rejectClose: false,
             });
@@ -768,10 +773,11 @@ async function loreRefBoard_setupThreadsView(host) {
         rowEl.querySelector('[data-act="delete"]')?.addEventListener("click", async (ev) => {
             ev.stopPropagation();
             closeRowMenu();
-            const confirmed = await DialogV2.confirm({
+            const confirmed = await loreRefBoard_Dialog.confirm({
                 classes: ["lore-rb-dialog"],
+                position: { width: 400 },
                 window: { title: L("DeleteTitle") },
-                content: `<p>${F("DeleteConfirm", { name: esc(row.title) })}</p>`,
+                content: F("DeleteConfirm", { name: esc(row.title) }),
                 yes: { action: "delete", icon: "fas fa-trash" },
                 rejectClose: false,
             });
@@ -811,8 +817,9 @@ async function loreRefBoard_setupThreadsView(host) {
         });
     });
 
+    const page = pane.ownerDocument;
     if (st._threadsOutsideClickHandler) {
-        document.removeEventListener("click", st._threadsOutsideClickHandler, true);
+        st._threadsOutsidePage?.removeEventListener("click", st._threadsOutsideClickHandler, true);
     }
     st._threadsOutsideClickHandler = (ev) => {
         if (!ev.target.closest?.(".lrt-threads-status-dd")) {
@@ -822,13 +829,19 @@ async function loreRefBoard_setupThreadsView(host) {
             pane.querySelectorAll(".lrt-threads-overflow.is-open").forEach(el => el.classList.remove("is-open"));
         }
     };
-    document.addEventListener("click", st._threadsOutsideClickHandler, true);
+    page.addEventListener("click", st._threadsOutsideClickHandler, true);
+    st._threadsOutsidePage = page;
+    const outsideClick = st._threadsOutsideClickHandler;
+    host.onTeardown?.(() => {
+        page.removeEventListener("click", outsideClick, true);
+        if (st._threadsOutsideClickHandler === outsideClick) st._threadsOutsideClickHandler = null;
+    });
 
     let dragState = null;
     const clearDropHints = () => pane.querySelectorAll(".lrt-threads-drop-before, .lrt-threads-drop-after, .lrt-threads-drop-into")
         .forEach(el => el.classList.remove("lrt-threads-drop-before", "lrt-threads-drop-after", "lrt-threads-drop-into"));
 
-    pane.addEventListener("dragstart", (ev) => {
+    pane.ondragstart = (ev) => {
         const draggable = ev.target.closest('[draggable="true"]');
         if (!draggable) { dragState = null; return; }
         if (draggable.classList.contains("lrt-threads-row")) {
@@ -840,9 +853,9 @@ async function loreRefBoard_setupThreadsView(host) {
         } else {
             dragState = null;
         }
-    });
+    };
 
-    pane.addEventListener("dragover", (ev) => {
+    pane.ondragover = (ev) => {
         if (!dragState) return;
         const groupHeaderEl = ev.target.closest(".lrt-threads-group-header");
         const rowEl = ev.target.closest(".lrt-threads-row[data-row-id]");
@@ -869,9 +882,9 @@ async function loreRefBoard_setupThreadsView(host) {
             const before = ev.clientY < rect.top + rect.height / 2;
             groupEl.classList.add(before ? "lrt-threads-drop-before" : "lrt-threads-drop-after");
         }
-    });
+    };
 
-    pane.addEventListener("drop", async (ev) => {
+    pane.ondrop = async (ev) => {
         if (!dragState) return;
         ev.preventDefault();
         const groupHeaderEl = ev.target.closest(".lrt-threads-group-header");
@@ -933,21 +946,24 @@ async function loreRefBoard_setupThreadsView(host) {
             }
             dragState = null;
         }
-    });
+    };
 
-    pane.addEventListener("dragend", () => { dragState = null; clearDropHints(); });
+    pane.ondragend = () => { dragState = null; clearDropHints(); };
 }
 
 async function loreRefBoard_setupThreadsTab(app, html, tab) {
     const pane = html.find("#lr-threads-pane")[0];
     if (!pane) return;
     const tabId = tab.id;
+    const gen = app._renderGen;
     return loreRefBoard_setupThreadsView({
         pane,
         state: app,
+        place: app.scrollPlace("threads"),
+        onTeardown: fn => app.onTeardown(fn, gen),
         defaultStyle: loreRefBoard_THREADS_STYLES[0],
         load: () => loreRefBoard_loadThreadsForTab(tabId),
-        save: (data) => loreRefBoard_saveThreadsForTab(tabId, data),
+        save: (data, base) => loreRefBoard_saveThreadsForTab(tabId, data, base),
         requestRender: () => app.render(),
     });
 }

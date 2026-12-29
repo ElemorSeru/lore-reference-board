@@ -1,3 +1,4 @@
+import { loreRefBoard_Dialog } from "./compat.js";
 import { loreRefBoard_MODULE_SCOPE } from "./module-init.js";
 
 const loreRefBoard_UPDATE_REPO = "ElemorSeru/lore-reference-board";
@@ -28,7 +29,9 @@ function loreRefBoard_updateMarkdownToHtml(md) {
   let inList = false;
   for (const raw of lines) {
     const trimmed = raw.trim();
-    const escaped = loreRefBoard_updateEscapeHtml(trimmed).replace(/\*\*(.+?)\*\*/g, "<b>$1</b>");
+    const escaped = loreRefBoard_updateEscapeHtml(trimmed).replace(/\*\*(.+?)\*\*/g, "<b>$1</b>")
+      .replace(/\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)/g, '<a href="$2" target="_blank" rel="noopener">$1</a>')
+      .replace(/`([^`]+)`/g, "$1");
     if (/^#{1,3}\s+/.test(trimmed)) {
       if (inList) { html += "</ul>"; inList = false; }
       html += `<h4>${escaped.replace(/^#{1,3}\s+/, "")}</h4>`;
@@ -69,7 +72,7 @@ async function loreRefBoard_checkForUpdate() {
     releases = await loreRefBoard_updateFetchReleases();
   } catch (err) {
     console.warn("[lore-reference-board] update check failed:", err);
-    return cached?.result ?? null;
+    return (cached?.installedVersion === installed) ? (cached.result ?? null) : null;
   }
 
   const newer = [];
@@ -83,10 +86,6 @@ async function loreRefBoard_checkForUpdate() {
   const result = newer.length ? { latest: newer[0].version, releases: newer } : null;
   await game.settings.set(loreRefBoard_MODULE_SCOPE, "updateCheckCache", { checkedAt: now, installedVersion: installed, result });
   return result;
-}
-
-function loreRefBoard_updateResolveDialogClass() {
-  return foundry.applications?.api?.DialogV2;
 }
 
 function loreRefBoard_updateBuildChangelogContent(info) {
@@ -108,13 +107,8 @@ function loreRefBoard_updateBuildChangelogContent(info) {
 
 async function loreRefBoard_openChangelogPanel(info) {
   if (!info) return;
-  const DialogClass = loreRefBoard_updateResolveDialogClass();
-  if (!DialogClass) {
-    console.error("[lore-reference-board] DialogV2 unavailable, cannot show changelog panel.");
-    return;
-  }
-  await DialogClass.wait({
-    classes: ["loreRefBoard-update-dialog"],
+  await loreRefBoard_Dialog.wait({
+    classes: ["lore-rb-dialog", "loreRefBoard-update-dialog"],
     window: { title: game.i18n.localize(`${loreRefBoard_MODULE_SCOPE}.UpdateCheck.Title`), resizable: true },
     position: { width: 480, height: 520 },
     content: loreRefBoard_updateBuildChangelogContent(info),

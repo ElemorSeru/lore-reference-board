@@ -1,11 +1,11 @@
+import { loreRefBoard_Dialog, loreRefBoard_byId, loreRefBoard_openWindow } from "./compat.js";
 import { loreRefBoard_enrichJournalPage, loreRefBoard_getJournalPages, loreRefBoard_wirePageNav, loreRefBoard_resolveJournalRef } from "./journal-helpers.js";
 import { loreRefBoard_syncMapZoomBar } from "./lrb-app-shell.js";
 import { LoreRefBoardPinGalleryApp } from "./pin-gallery-app.js";
 import { loreRefBoard_LAYER_ALL, loreRefBoard_layerExists } from "./pin-layers.js";
-import { loreRefBoard_clearAllImageJournalLinksForPin, loreRefBoard_clearLoreForImages, loreRefBoard_collectPinImages, loreRefBoard_loadPinsForTab, loreRefBoard_loadTabs, loreRefBoard_savePinsForTab, loreRefBoard_saveTabs } from "./storage.js";
-import { loreRefBoard_attachDialogValidation, loreRefBoard_computeImageRect, loreRefBoard_escapeHtml, loreRefBoard_fetchSvgData, loreRefBoard_isSvgIcon, loreRefBoard_pickImagePath } from "./utils.js";
-
-const { DialogV2 } = foundry.applications.api;
+import { loreRefBoard_clearPinsData, loreRefBoard_loadPinsForTab, loreRefBoard_loadTabs, loreRefBoard_savePinsForTab, loreRefBoard_saveTabs } from "./storage.js";
+import { loreRefBoard_sbDropTarget, loreRefBoard_sbMountMapStrip, loreRefBoard_sbOpenMenu, loreRefBoard_sbPinBadge, loreRefBoard_sbWatchPinBadges } from "./switchboard-ui.js";
+import { loreRefBoard_attachDialogValidation, loreRefBoard_computeImageRect, loreRefBoard_escapeHtml, loreRefBoard_fetchSvgData, loreRefBoard_isSvgIcon, loreRefBoard_isVideoPath, loreRefBoard_panzoomOf, loreRefBoard_pickImagePath, loreRefBoard_pinIconUrl, loreRefBoard_stillVideo, loreRefBoard_viewOf } from "./utils.js";
 
 async function loreRefBoard_pinDialog({ pin, isNew }) {
         const L = key => game.i18n.localize(`lore-reference-board.Pin.Icons.${key}`);
@@ -42,7 +42,7 @@ async function loreRefBoard_pinDialog({ pin, isNew }) {
         };
 
         let pinJournalId = current.journal || null;
-        let pinJournalName = current.journalName || null;
+        let pinJournalName = pin?.journalName || null;
 
         const uid = foundry.utils.randomID();
         const idColor = `lr-pin-color-${uid}`;
@@ -131,7 +131,7 @@ async function loreRefBoard_pinDialog({ pin, isNew }) {
                 </button>
               </div>
               <div class="pd-linked-content" id="${idJContent}">
-                <em style="color:#666;font-size:12px">${game.i18n.localize("lore-reference-board.Common.Loading")}</em>
+                <em style="color:#a0a3ae;font-size:12px">${game.i18n.localize("lore-reference-board.Common.Loading")}</em>
               </div>
             </div>
 
@@ -165,7 +165,7 @@ async function loreRefBoard_pinDialog({ pin, isNew }) {
         ];
         if (!isNew) _pinBtns.splice(1, 0, { action: "delete", label: game.i18n.localize("lore-reference-board.Common.Delete"), callback: () => ({ action: "delete" }) });
 
-        const waitPromise = DialogV2.wait({
+        const waitPromise = loreRefBoard_Dialog.wait({
             window: { title: game.i18n.localize(isNew ? "lore-reference-board.Pin.DialogTitleNew" : "lore-reference-board.Pin.DialogTitleEdit") },
             classes: ["lore-rb-dialog", "lore-rb-pin-dialog"],
             position: { width: 760, height: 600 },
@@ -175,18 +175,18 @@ async function loreRefBoard_pinDialog({ pin, isNew }) {
         });
 
         const setupDialog = async () => {
-            const colorInput = document.getElementById(idColor);
+            const colorInput = loreRefBoard_byId(idColor);
             if (!colorInput) return false;
 
-            const iconSelect = document.getElementById(idIcon);
-            const preview = document.getElementById(idPreview);
-            const unlinkedEl = document.getElementById(idUnlinked);
-            const linkedEl = document.getElementById(idLinked);
-            const journalTitle = document.getElementById(idJTitle);
-            const journalCont = document.getElementById(idJContent);
-            const btnCreate = document.getElementById(idBtnCreate);
-            const btnEdit = document.getElementById(idBtnEdit);
-            const btnUnlink = document.getElementById(idBtnUnlink);
+            const iconSelect = loreRefBoard_byId(idIcon);
+            const preview = loreRefBoard_byId(idPreview);
+            const unlinkedEl = loreRefBoard_byId(idUnlinked);
+            const linkedEl = loreRefBoard_byId(idLinked);
+            const journalTitle = loreRefBoard_byId(idJTitle);
+            const journalCont = loreRefBoard_byId(idJContent);
+            const btnCreate = loreRefBoard_byId(idBtnCreate);
+            const btnEdit = loreRefBoard_byId(idBtnEdit);
+            const btnUnlink = loreRefBoard_byId(idBtnUnlink);
             if (!iconSelect || !preview || !unlinkedEl || !linkedEl) return false;
 
             // Live Pin Preview
@@ -195,10 +195,11 @@ async function loreRefBoard_pinDialog({ pin, isNew }) {
                 const colorVal = colorInput.value;
                 if (loreRefBoard_isSvgIcon(iconVal)) {
                     preview.style.color = "";
-                    preview.innerHTML = `<span class="pd-preview-svg-mask" style="background-color:${colorVal};-webkit-mask-image:url('${iconVal}');mask-image:url('${iconVal}')"></span>`;
+                    const icon = loreRefBoard_escapeHtml(encodeURI(loreRefBoard_pinIconUrl(iconVal)).replace(/'/g, "%27"));
+                    preview.innerHTML = `<span class="pd-preview-svg-mask" style="background-color:${loreRefBoard_escapeHtml(colorVal)};-webkit-mask-image:url('${icon}');mask-image:url('${icon}')"></span>`;
                 } else {
                     preview.style.color = colorVal;
-                    preview.innerHTML = `<i class="${iconVal}"></i>`;
+                    preview.innerHTML = `<i class="${loreRefBoard_escapeHtml(iconVal)}"></i>`;
                 }
             };
             iconSelect.addEventListener("change", updatePreview);
@@ -220,8 +221,8 @@ async function loreRefBoard_pinDialog({ pin, isNew }) {
                 const _capCols = () => {
                     const _wc = _pdLayout.closest(".window-content");
                     if (!_wc) return;
-                    const _wcCS = getComputedStyle(_wc);
-                    const _plCS = getComputedStyle(_pdLayout);
+                    const _wcCS = loreRefBoard_viewOf(_wc).getComputedStyle(_wc);
+                    const _plCS = loreRefBoard_viewOf(_pdLayout).getComputedStyle(_pdLayout);
                     const _btnBar = _dialogEl?.querySelector("footer") ?? _dialogEl?.querySelector(".form-footer") ?? _dialogEl?.querySelector(".dialog-buttons");
                     const _btnH = _btnBar ? _btnBar.offsetHeight : 0;
                     const _colH = _wc.clientHeight
@@ -232,7 +233,7 @@ async function loreRefBoard_pinDialog({ pin, isNew }) {
                     _pdRight.style.maxHeight = _colH + "px";
                 };
                 _capCols();
-                const _colsObs = new ResizeObserver(_capCols);
+                const _colsObs = new (loreRefBoard_viewOf(_pdLayout).ResizeObserver)(_capCols);
                 _colsObs.observe(_pdLayout.closest(".window-content") ?? _pdLeft);
             }
 
@@ -325,7 +326,7 @@ async function loreRefBoard_pinDialog({ pin, isNew }) {
 
                 let chosenName;
                 try {
-                    chosenName = await DialogV2.wait({
+                    chosenName = await loreRefBoard_Dialog.wait({
                         window: { title: game.i18n.localize("lore-reference-board.Lore.NameEntryTitle") },
                         classes: ["lore-rb-dialog"],
                         content: `<form>
@@ -377,10 +378,11 @@ async function loreRefBoard_pinDialog({ pin, isNew }) {
 
             // Unlink journal
             btnUnlink?.addEventListener("click", async () => {
-                const confirmed = await DialogV2.confirm({
+                const confirmed = await loreRefBoard_Dialog.confirm({
                     classes: ["lore-rb-dialog"],
+                    position: { width: 400 },
                     window: { title: game.i18n.localize("lore-reference-board.Pin.UnlinkTitle") },
-                    content: `<p>${game.i18n.localize("lore-reference-board.Pin.UnlinkPinContent")}</p>`,
+                    content: game.i18n.localize("lore-reference-board.Pin.UnlinkPinContent"),
                     rejectClose: false,
                 });
                 if (!confirmed) return;
@@ -394,10 +396,10 @@ async function loreRefBoard_pinDialog({ pin, isNew }) {
         const tick = () => {
             setupDialog().then(done => {
                 if (done) return;
-                if (++tries < 60) requestAnimationFrame(tick);
+                if (++tries < 60) setTimeout(tick, 16);
             });
         };
-        requestAnimationFrame(tick);
+        setTimeout(tick, 16);
 
         loreRefBoard_attachDialogValidation(idColor, "save", ["pTitle"]);
 
@@ -409,31 +411,103 @@ async function loreRefBoard_pinDialog({ pin, isNew }) {
     }
 
 
+async function _loreRefBoard_openPinGallery(app, tabId, pinId) {
+    const pin = (await loreRefBoard_loadPinsForTab(tabId)).find(p => p.id === pinId);
+    if (!pin) return;
+    const existingGallery = foundry.applications.instances.get("lore-reference-board-gallery");
+    if (existingGallery) await existingGallery.close();
+    loreRefBoard_openWindow(new LoreRefBoardPinGalleryApp({ pin, tabId, boardApp: app }));
+}
+
+async function loreRefBoard_removePin(app, tabId, pinId) {
+    const ok = await loreRefBoard_Dialog.confirm({
+        classes: ["lore-rb-dialog"],
+        position: { width: 400 },
+        window: { title: game.i18n.localize("lore-reference-board.Pin.RemoveTitle") },
+        content: game.i18n.localize("lore-reference-board.Pin.RemoveContent"),
+        rejectClose: false,
+    });
+    if (!ok) return false;
+    const pins = await loreRefBoard_loadPinsForTab(tabId);
+    const pin = pins.find(p => p.id === pinId);
+    if (!pin) {
+        ui.notifications.warn(game.i18n.localize("lore-reference-board.Pin.Gone"));
+        return false;
+    }
+    await loreRefBoard_clearPinsData(pin);
+    await loreRefBoard_savePinsForTab(tabId, pins.filter(p => p.id !== pinId));
+    await loreRefBoard_renderPins(app, app._htmlRef);
+    return true;
+}
+
+async function loreRefBoard_editPin(app, tabId, pinId) {
+    const pin = (await loreRefBoard_loadPinsForTab(tabId)).find(p => p.id === pinId);
+    if (!pin) return;
+    const res = await loreRefBoard_pinDialog({ pin, isNew: false });
+    if (!res || res === "cancel") return;
+    if (res?.action === "delete") {
+        await loreRefBoard_removePin(app, tabId, pinId);
+        return;
+    }
+    if (res?.action !== "save") return;
+    const pins = await loreRefBoard_loadPinsForTab(tabId);
+    const idx = pins.findIndex(p => p.id === pinId);
+    if (idx === -1) {
+        ui.notifications.warn(game.i18n.localize("lore-reference-board.Pin.Gone"));
+        return;
+    }
+    pins[idx] = { ...pins[idx], ...res.data };
+    await loreRefBoard_savePinsForTab(tabId, pins);
+    await loreRefBoard_renderPins(app, app._htmlRef);
+}
+
+function _loreRefBoard_pinActions(app, tabId, pinId) {
+    const L = key => game.i18n.localize(`lore-reference-board.Switchboard.Menu.${key}`);
+    const gallery = foundry.applications.instances.get("lore-reference-board-gallery");
+    const actions = [];
+    if (!(gallery?.rendered && gallery._pin?.id === pinId)) actions.push({ id: "gallery", icon: "fa-images", label: L("OpenGallery"), run: () => _loreRefBoard_openPinGallery(app, tabId, pinId) });
+    actions.push({ id: "edit", icon: "fa-pen-to-square", label: L("EditPin"), run: () => loreRefBoard_editPin(app, tabId, pinId) });
+    actions.push({ id: "remove", icon: "fa-trash", label: L("RemovePin"), danger: true, run: () => loreRefBoard_removePin(app, tabId, pinId) });
+    return actions;
+}
+
 // Add Tab & Settings
+function _loreRefBoard_releaseMap(app) {
+    if (app._mapVideo) {
+        app._mapVideo.removeAttribute("src");
+        app._mapVideo.load();
+        app._mapVideo = null;
+    }
+    if (app._mapResizeObs) {
+        app._mapResizeObs.disconnect();
+        app._mapResizeObs = null;
+    }
+    if (app._panzoom) {
+        try {
+            app._mapWrapEl?.removeEventListener("wheel", app._panzoom.zoomWithWheel);
+        } catch { }
+        try {
+            app._panzoom.destroy();
+        } catch { }
+        app._panzoom = null;
+        app._mapWrapEl = null;
+    }
+}
+
 async function loreRefBoard_setupImageTab(app, html) {
+    const gen = app._renderGen;
         // Map image
         html.find("#lr-map-image").css({ "background-image": "" });
         html.find(".lr-map-missing").remove();
 
-        if (app._mapResizeObs) {
-            app._mapResizeObs.disconnect();
-            app._mapResizeObs = null;
-        }
-        if (app._panzoom) {
-            try {
-                app._mapWrapEl?.removeEventListener("wheel", app._panzoom.zoomWithWheel);
-            } catch { }
-            try {
-                app._panzoom.destroy();
-            } catch { }
-            app._panzoom = null;
-            app._mapWrapEl = null;
-        }
+        _loreRefBoard_releaseMap(app);
+        app.onTeardown(() => _loreRefBoard_releaseMap(app), gen);
 
         const mapWrapEl = html.find("#lr-map-wrap")[0];
-        if (mapWrapEl && window.PanzoomLoaded && window.Panzoom) {
+        const makePanzoom = loreRefBoard_panzoomOf(mapWrapEl);
+        if (mapWrapEl && makePanzoom) {
             app._mapWrapEl = mapWrapEl;
-            app._panzoom = Panzoom(mapWrapEl, {
+            app._panzoom = makePanzoom(mapWrapEl, {
                 maxScale: 5,
                 minScale: 0.5,
                 contain: "outside",
@@ -448,11 +522,18 @@ async function loreRefBoard_setupImageTab(app, html) {
                 loreRefBoard_syncMapZoomBar(html, zoom);
             });
             loreRefBoard_syncMapZoomBar(html, app._panzoom.getScale());
+            const keep = app._mapKeep;
+            app._mapKeep = null;
+            if (keep?.tab === app.activeTab && Date.now() - keep.at < 5000) {
+                app._panzoom.zoom(keep.scale, { animate: false });
+                setTimeout(() => app._panzoom?.pan(keep.pan.x, keep.pan.y, { animate: false }), 0);
+            }
         }
 
         // Clear handlers
         html.find("#lr-map-wrap").off(".lrMap");
-        $(document).off(".lrMapDrag");
+        const page = $(html[0].ownerDocument);
+        page.off(".lrMapDrag");
 
         const clamp = (v, min, max) => Math.min(max, Math.max(min, v));
 
@@ -472,13 +553,7 @@ async function loreRefBoard_setupImageTab(app, html) {
         html.find("#lr-map-wrap").on("click.lrMap", ".lr-pin", async (ev) => {
             if (app.placingPin) return;
             ev.stopPropagation();
-            const pinId = $(ev.currentTarget).data("pinid");
-            const pins = await loreRefBoard_loadPinsForTab(app.activeTab);
-            const pin = pins.find(p => p.id === pinId);
-            if (!pin) return;
-            const existingGallery = foundry.applications.instances.get("lore-reference-board-gallery");
-            if (existingGallery) await existingGallery.close();
-            new LoreRefBoardPinGalleryApp({ pin, tabId: app.activeTab, boardApp: this }).render(true);
+            await _loreRefBoard_openPinGallery(app, app.activeTab, ev.currentTarget.dataset.pinid);
         });
 
         // Add pin placement is ON, click on empty map space
@@ -493,19 +568,20 @@ async function loreRefBoard_setupImageTab(app, html) {
             }
 
             const { xPct, yPct } = clientToMapPct(ev.clientX, ev.clientY);
+            const tabId = app.activeTab;
             const res = await loreRefBoard_pinDialog({ pin: { xPct, yPct }, isNew: true });
             if (!res || res === "cancel") return;
             if (res?.action !== "save") return;
 
             // Check the active layer since it could have been deleted between placement start and save.
-            if (!(await loreRefBoard_layerExists(app.activeTab, layerId))) {
+            if (!(await loreRefBoard_layerExists(tabId, layerId))) {
                 ui.notifications.warn(game.i18n.localize("lore-reference-board.Layers.PlaceLayerGone"));
                 return;
             }
 
-            const pins = await loreRefBoard_loadPinsForTab(app.activeTab);
+            const pins = await loreRefBoard_loadPinsForTab(tabId);
             pins.push({ id: foundry.utils.randomID(), xPct, yPct, coordV: 1, layerId, ...res.data });
-            await loreRefBoard_savePinsForTab(app.activeTab, pins);
+            await loreRefBoard_savePinsForTab(tabId, pins);
             await loreRefBoard_renderPins(app, app._htmlRef);
         });
 
@@ -561,8 +637,8 @@ async function loreRefBoard_setupImageTab(app, html) {
             const onUp = async (ev2) => {
                 if (ev2.pointerId !== pointerId) return;
 
-                $(document).off("pointermove.lrMapDrag", onMove);
-                $(document).off("pointerup.lrMapDrag pointercancel.lrMapDrag", onUp);
+                page.off("pointermove.lrMapDrag", onMove);
+                page.off("pointerup.lrMapDrag pointercancel.lrMapDrag", onUp);
 
                 try {
                     pinEl.releasePointerCapture(pointerId);
@@ -581,80 +657,50 @@ async function loreRefBoard_setupImageTab(app, html) {
                 app._pinDrag.active = false;
                 app._pinDrag.pinId = null;
 
-                const pins = await loreRefBoard_loadPinsForTab(app.activeTab);
-                const idx = pins.findIndex((p) => p.id === pinId);
+                const tabId = app.activeTab;
+                let pins = await loreRefBoard_loadPinsForTab(tabId);
+                let idx = pins.findIndex((p) => p.id === pinId);
                 if (idx === -1) return;
 
                 if (didDrag) {
                     pins[idx].xPct = xPct;
                     pins[idx].yPct = yPct;
                     pins[idx].coordV = 1;
-                    await loreRefBoard_savePinsForTab(app.activeTab, pins);
+                    await loreRefBoard_savePinsForTab(tabId, pins);
                     await loreRefBoard_renderPins(app, app._htmlRef);
                     return;
                 }
 
-                const pin = pins[idx];
-                const res = await loreRefBoard_pinDialog({ pin, isNew: false });
-                if (!res || res === "cancel") return;
-
-                if (res?.action === "delete") {
-                    const ok = await DialogV2.confirm({
-                        classes: ["lore-rb-dialog"],
-                        window: { title: game.i18n.localize("lore-reference-board.Pin.RemoveTitle") },
-                        content: `<p>${game.i18n.localize("lore-reference-board.Pin.RemoveContent")}</p>`,
-                        rejectClose: false,
-                    });
-                    if (!ok) return;
-
-                    await loreRefBoard_clearLoreForImages(loreRefBoard_collectPinImages(pin));
-                    await loreRefBoard_clearAllImageJournalLinksForPin(pin.id);
-                    pins.splice(idx, 1);
-                    await loreRefBoard_savePinsForTab(app.activeTab, pins);
-                    await loreRefBoard_renderPins(app, app._htmlRef);
-                    return;
-                }
-
-                if (res?.action === "save") {
-                    pins[idx] = { ...pins[idx], ...res.data };
-                    await loreRefBoard_savePinsForTab(app.activeTab, pins);
-                    await loreRefBoard_renderPins(app, app._htmlRef);
-                }
+                await loreRefBoard_editPin(app, tabId, pinId);
             };
 
-            $(document).on("pointermove.lrMapDrag", onMove);
-            $(document).on("pointerup.lrMapDrag pointercancel.lrMapDrag", onUp);
+            page.on("pointermove.lrMapDrag", onMove);
+            page.on("pointerup.lrMapDrag pointercancel.lrMapDrag", onUp);
         });
 
-        // Right-click delete
-        html.find("#lr-map-wrap").on("contextmenu.lrMap", ".lr-pin", async (ev) => {
-            if (!app.placingPin) return;
-
+        html.find("#lr-map-wrap").on("contextmenu.lrMap", ".lr-pin", (ev) => {
             ev.preventDefault();
             ev.stopPropagation();
-
-            const pinId = $(ev.currentTarget).data("pinid");
-            const ok = await DialogV2.confirm({
-                classes: ["lore-rb-dialog"],
-                window: { title: game.i18n.localize("lore-reference-board.Pin.RemoveTitle") },
-                content: game.i18n.localize("lore-reference-board.Pin.RemoveContent"),
-                rejectClose: false,
+            const pinId = ev.currentTarget.dataset.pinid;
+            const tabId = app.activeTab;
+            loreRefBoard_sbOpenMenu({ kind: "pin", tabId, pinId }, {
+                anchor: ev.currentTarget,
+                reanchor: () => app.element?.querySelector(`#lr-map-wrap .lr-pin[data-pinid="${CSS.escape(pinId)}"]`) ?? null,
+                actions: () => _loreRefBoard_pinActions(app, tabId, pinId),
             });
-            if (!ok) return;
-
-            const pins = await loreRefBoard_loadPinsForTab(app.activeTab);
-            const pinToDelete = pins.find(p => p.id === pinId);
-            if (pinToDelete) await loreRefBoard_clearLoreForImages(loreRefBoard_collectPinImages(pinToDelete));
-            if (pinToDelete) await loreRefBoard_clearAllImageJournalLinksForPin(pinToDelete.id);
-            await loreRefBoard_savePinsForTab(app.activeTab, pins.filter((p) => p.id !== pinId));
-            await loreRefBoard_renderPins(app, app._htmlRef);
         });
 
+        if (app._cachedCurrentTab) loreRefBoard_sbMountMapStrip(app, html[0], app._cachedCurrentTab);
+        loreRefBoard_sbWatchPinBadges(app, html[0]);
+
+        app._imgNaturalTab = null;
         if (app._cachedActiveTabImg) {
             const _imgSrc = app._cachedActiveTabImg;
-            const _img = new Image();
+            const _isVideo = loreRefBoard_isVideoPath(_imgSrc);
+            const _img = _isVideo ? loreRefBoard_stillVideo(_imgSrc) : new Image();
+            if (_isVideo) app._mapVideo = _img;
+            else _img.src = _imgSrc;
             app._naturalSizeImg = _img;
-            _img.src = _imgSrc;
             const _setupAfterDecode = () => {
                 if (_imgSrc !== app._cachedActiveTabImg) return;
                 const _frozen = app._cachedSceneFrozen;
@@ -662,22 +708,27 @@ async function loreRefBoard_setupImageTab(app, html) {
                     app._imgNaturalW = _frozen.w;
                     app._imgNaturalH = _frozen.h;
                 } else {
-                    app._imgNaturalW = _img.naturalWidth;
-                    app._imgNaturalH = _img.naturalHeight;
+                    app._imgNaturalW = _isVideo ? _img.videoWidth : _img.naturalWidth;
+                    app._imgNaturalH = _isVideo ? _img.videoHeight : _img.naturalHeight;
                 }
+                app._imgNaturalTab = app.activeTab;
                 app._naturalSizeImg = null;
-                html.find("#lr-map-image").css({
+                if (_isVideo) html.find("#lr-map-image")[0]?.replaceChildren(_img);
+                else html.find("#lr-map-image").css({
                     "background-image": `url('${_imgSrc}')`,
                     "background-size": "contain",
                     "background-position": "center",
                     "background-repeat": "no-repeat",
                 });
-                if (!app._mapResizeObs) {
+                if (!app._mapResizeObs && gen === app._renderGen) {
                     const viewport = html.find(".lr-map-viewport")[0];
                     if (viewport) {
                         let _rsTimer = null;
-                        app._mapResizeObs = new ResizeObserver(() => {
-                            if (app._panzoom) app._panzoom.reset({ animate: false });
+                        // ResizeObserver's first callback isn't a resize
+                        let _resized = false;
+                        app._mapResizeObs = new (loreRefBoard_viewOf(viewport).ResizeObserver)(() => {
+                            if (_resized && app._panzoom) app._panzoom.reset({ animate: false });
+                            _resized = true;
                             clearTimeout(_rsTimer);
                             _rsTimer = setTimeout(() => {
                                 loreRefBoard_renderPins(app, app._htmlRef).catch(() => {});
@@ -706,10 +757,11 @@ async function loreRefBoard_setupImageTab(app, html) {
                       <i class="fas fa-folder-open"></i> ${loreRefBoard_escapeHtml(game.i18n.localize("lore-reference-board.ImageTab.BtnLocate"))}
                     </button>`;
                 div.querySelector(".lr-map-missing-btn").addEventListener("click", async () => {
+                    const tabId = app.activeTab;
                     const picked = await loreRefBoard_pickImagePath(_imgSrc || "modules/");
                     if (!picked) return;
                     const all = await loreRefBoard_loadTabs();
-                    const idx = all.findIndex(t => t.id === app.activeTab);
+                    const idx = all.findIndex(t => t.id === tabId);
                     if (idx === -1) return;
                     all[idx].img = picked;
                     if (all[idx].imgSource === "scene" && Array.isArray(all[idx].sceneImages) && all[idx].sceneImages.length) {
@@ -717,24 +769,27 @@ async function loreRefBoard_setupImageTab(app, html) {
                         if (all[idx].sceneImages[sIdx]) all[idx].sceneImages[sIdx].src = picked;
                     }
                     await loreRefBoard_saveTabs(all);
-                    app._cachedActiveTabImg = picked;
+                    if (app.activeTab === tabId) app._cachedActiveTabImg = picked;
                     await app.render();
                 });
                 viewport.appendChild(div);
             };
-            const _decodePromise = _img.decode
+            const _decodePromise = _isVideo
+                ? new Promise((res, rej) => { _img.onloadeddata = res; _img.onerror = rej; })
+                : _img.decode
                 ? _img.decode()
                 : new Promise((res, rej) => { _img.onload = res; _img.onerror = rej; });
             _decodePromise.then(_setupAfterDecode).catch(_showMissing);
         } else {
             app._imgNaturalW = 0;
             app._imgNaturalH = 0;
+            loreRefBoard_renderPins(app, html).catch(err => console.error("[lore-reference-board] renderPins failed", err));
         }
 }
 
 async function loreRefBoard_buildPinElement(app, pin, zoom = 1, imgRect = null, containerW = 0, containerH = 0, badgeColor = null) {
         const PIN_PX = 15;
-        const $el = $(`<div class="lr-pin" data-pinid="${pin.id}"></div>`);
+        const $el = $(`<div class="lr-pin"></div>`).attr("data-pinid", pin.id);
         let leftPx, topPx;
         if (pin.coordV === 1 && imgRect && imgRect.displayW > 0) {
             leftPx = imgRect.offsetX + (pin.xPct / 100) * imgRect.displayW;
@@ -763,16 +818,11 @@ async function loreRefBoard_buildPinElement(app, pin, zoom = 1, imgRect = null, 
 
         if (pin.icon) {
             if (loreRefBoard_isSvgIcon(pin.icon)) {
-                const OLD_SVG_PREFIX = "modules/lore-reference-board/assets/ui-icons/";
-                const iconUrl = pin.icon.startsWith(OLD_SVG_PREFIX)
-                    ? `icons/svg/${pin.icon.slice(OLD_SVG_PREFIX.length)}`
-                    : pin.icon;
-
-                const svgData = await loreRefBoard_fetchSvgData(iconUrl);
+                const svgData = await loreRefBoard_fetchSvgData(loreRefBoard_pinIconUrl(pin.icon));
                 if (svgData) {
                     $el.html(`<span class="lr-pin-svg-wrap"><svg xmlns="http://www.w3.org/2000/svg" viewBox="${svgData.viewBox}" class="lr-pin-svg-icon">${svgData.inner}</svg></span>`);
                 }
-            } else if (String(pin.icon).startsWith("fas")) {
+            } else if (/^fas[\w -]*$/.test(String(pin.icon))) {
                 $el.html(`<i class="${pin.icon}"></i>`);
             }
         }
@@ -797,11 +847,35 @@ async function loreRefBoard_buildPinElement(app, pin, zoom = 1, imgRect = null, 
             badge.style.backgroundColor = badgeColor;
             $el.append(badge);
         }
+        $el.attr("title", `${$el.attr("title")}\n${game.i18n.localize("lore-reference-board.Switchboard.PinTip")}`.trim());
+        loreRefBoard_sbPinBadge($el[0], pin.id);
+        const tabId = app.activeTab;
+        loreRefBoard_sbDropTarget($el[0], () => ({ kind: "pin", tabId, pinId: pin.id }));
         return $el;
     }
 
+const _loreRefBoard_V1_MAP = { w: 1020, h: 613 };
+
+// 1.x didn't save window sizes so keep its original dimensions
+function loreRefBoard_convertOldPins(pins, naturalW, naturalH) {
+    if (!(naturalW > 0 && naturalH > 0)) return 0;
+    const { w, h } = _loreRefBoard_V1_MAP;
+    const old = loreRefBoard_computeImageRect(w, h, naturalW, naturalH);
+    let converted = 0;
+    for (const pin of pins) {
+        if (pin.coordV) continue;
+        pin.v1 = { xPct: pin.xPct, yPct: pin.yPct };
+        pin.xPct = Math.min(100, Math.max(0, (((pin.v1.xPct / 100) * w - old.offsetX) / old.displayW) * 100));
+        pin.yPct = Math.min(100, Math.max(0, (((pin.v1.yPct / 100) * h - old.offsetY) / old.displayH) * 100));
+        pin.coordV = 1;
+        converted++;
+    }
+    return converted;
+}
+
 async function loreRefBoard_renderPins(app, html) {
         if (!html || typeof html.find !== "function") return;
+        if (app._cachedActiveTabImg && app._imgNaturalTab !== app.activeTab) return;
 
         const mapWrapEl = html.find("#lr-map-wrap")[0];
         const containerW = mapWrapEl?.offsetWidth  ?? 0;
@@ -810,18 +884,10 @@ async function loreRefBoard_renderPins(app, html) {
 
         const pins = await loreRefBoard_loadPinsForTab(app.activeTab);
 
-        let migrated = false;
-        for (const pin of pins) {
-            if (!pin.coordV && containerW > 0 && imgRect.displayW > 0) {
-                const oldXPx = (pin.xPct / 100) * containerW;
-                const oldYPx = (pin.yPct / 100) * containerH;
-                pin.xPct = Math.min(100, Math.max(0, ((oldXPx - imgRect.offsetX) / imgRect.displayW) * 100));
-                pin.yPct = Math.min(100, Math.max(0, ((oldYPx - imgRect.offsetY) / imgRect.displayH) * 100));
-                pin.coordV = 1;
-                migrated = true;
-            }
+        if (loreRefBoard_convertOldPins(pins, app._imgNaturalW, app._imgNaturalH)) {
+            await loreRefBoard_savePinsForTab(app.activeTab, pins);
+            ui.notifications.info(game.i18n.format("lore-reference-board.Pin.OldPinsConverted", { tab: loreRefBoard_escapeHtml(app._cachedCurrentTab?.name ?? "") }), { permanent: true });
         }
-        if (migrated) await loreRefBoard_savePinsForTab(app.activeTab, pins);
 
         let pinLayer = html.find("#lr-pin-layer");
         if (!pinLayer.length) {
@@ -834,17 +900,21 @@ async function loreRefBoard_renderPins(app, html) {
             html.find("#lr-map-wrap").append(pinLayer);
         }
 
-        pinLayer.find(".lr-pin").remove();
+        const draw = (app._pinDraw = (app._pinDraw ?? 0) + 1);
 
         const zoom = app._panzoom?.getScale?.() ?? 1;
         const activeLayerId = app._activeLayerId;
         const showAll = !activeLayerId || activeLayerId === loreRefBoard_LAYER_ALL;
         const visiblePins = showAll ? pins : pins.filter(p => p.layerId === activeLayerId);
         const layerColors = new Map((app._cachedCurrentTab?.layers ?? []).map(l => [l.id, l.color]));
+        const built = [];
         for (const pin of visiblePins) {
             const badgeColor = showAll ? (layerColors.get(pin.layerId) ?? null) : null;
-            pinLayer.append(await loreRefBoard_buildPinElement(app, pin, zoom, imgRect, containerW, containerH, badgeColor));
+            built.push(await loreRefBoard_buildPinElement(app, pin, zoom, imgRect, containerW, containerH, badgeColor));
         }
+        if (draw !== app._pinDraw) return;
+        pinLayer.find(".lr-pin").remove();
+        pinLayer.append(built);
     }
 
-export { loreRefBoard_buildPinElement, loreRefBoard_pinDialog, loreRefBoard_renderPins, loreRefBoard_setupImageTab };
+export { loreRefBoard_buildPinElement, loreRefBoard_editPin, loreRefBoard_pinDialog, loreRefBoard_removePin, loreRefBoard_renderPins, loreRefBoard_setupImageTab };

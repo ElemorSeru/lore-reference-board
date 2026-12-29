@@ -1,0 +1,254 @@
+
+.application.lore-rb-window,
+.application.lore-rb-dialog,
+.application.lore-rb-window :is(button, a.button, input, select, textarea),
+.application.lore-rb-dialog :is(button, a.button, input, select, textarea) {
+  --button-focus-outline-color: transparent;
+  --input-focus-outline-color: var(--lrb-gold-hi);
+  --button-hover-background-color: rgba(159, 146, 117, 0.22);
+  --button-hover-text-color: var(--lrb-strong);
+  --button-hover-border-color: var(--lrb-gold);
+  --color-shadow-primary: var(--lrb-gold);
+  --color-scrollbar: var(--lrb-gold);
+  --input-box-shadow: none;
+}
+
+.application.lore-rb-window :is(button, a, summary, [role="button"], [role="tab"], [role="menuitem"], [role="menuitemradio"], [tabindex]):focus-visible,
+.application.lore-rb-dialog :is(button, a, summary, [role="button"], [role="tab"], [role="menuitem"], [role="menuitemradio"], [tabindex]):focus-visible {
+  outline: 2px solid var(--lrb-gold-hi);
+  outline-offset: 1px;
+}
+
+.application.lore-rb-window :is(button, input, select, textarea):disabled,
+.application.lore-rb-dialog :is(button, input, select, textarea):disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+.application.lore-rb-window .window-content :is(input:not([type="checkbox"], [type="radio"], [type="range"], [type="color"], [type="file"]), select, textarea):focus,
+.application.lore-rb-dialog .window-content :is(input:not([type="checkbox"], [type="radio"], [type="range"], [type="color"], [type="file"]), select, textarea):focus {
+  outline: none;
+  border-color: var(--lrb-gold-hi);
+  box-shadow: 0 0 6px var(--lrb-gold);
+}
+
+.application.lore-rb-window .window-content textarea,
+.application.lore-rb-dialog .window-content textarea {
+  font-family: inherit;
+}
+
+.application.lore-rb-window a:hover,
+.application.lore-rb-dialog a:hover {
+  text-shadow: 0 0 8px var(--lrb-gold);
+}
+
+.application.lore-rb-window input[type="checkbox"],
+.application.lore-rb-dialog input[type="checkbox"] {
+  appearance: none;
+  -webkit-appearance: none;
+  display: inline-grid;
+  place-content: center;
+  flex: none;
+  width: 18px;
+  height: 18px;
+  margin: 0;
+  border: 1px solid var(--lrb-gold);
+  border-radius: 3px;
+  background: var(--lrb-input);
+  cursor: pointer;
+}
+
+.application.lore-rb-window input[type="checkbox"]::before,
+.application.lore-rb-dialog input[type="checkbox"]::before,
+.application.lore-rb-window input[type="checkbox"]:checked::before,
+.application.lore-rb-dialog input[type="checkbox"]:checked::before {
+  content: none;
+}
+
+.application.lore-rb-window input[type="checkbox"]:checked,
+.application.lore-rb-dialog input[type="checkbox"]:checked {
+  border-color: var(--lrb-gold-hi);
+  background: var(--lrb-gold-fill);
+}
+
+.application.lore-rb-window input[type="checkbox"]:checked::after,
+.application.lore-rb-dialog input[type="checkbox"]:checked::after {
+  content: "\f00c";
+  width: auto;
+  height: auto;
+  font-family: var(--font-awesome, "Font Awesome 6 Pro");
+  font-size: 12px;
+  font-weight: 900;
+  line-height: 1;
+  color: var(--lrb-ink);
+}
+
+.application.lore-rb-window input[type="checkbox"]:focus-visible,
+.application.lore-rb-dialog input[type="checkbox"]:focus-visible {
+  outline: 2px solid var(--lrb-gold-hi);
+  outline-offset: 1px;
+  box-shadow: none;
+}
+
+.application.lore-rb-window input[type="checkbox"]:disabled,
+.application.lore-rb-dialog input[type="checkbox"]:disabled {
+  cursor: default;
+}
+
+body.lrb-legacy-theme.theme-light .application.lore-rb-window,
+body.lrb-legacy-theme.theme-light .application.lore-rb-dialog {
+  --background: var(--color-cool-5-90);
+  --color-text-primary: var(--color-light-2);
+  --color-header-background: rgba(0, 0, 0, 0.5);
+  --color-fieldset-border: var(--color-light-6);
+  --color-form-hint: var(--color-light-5);
+  --color-form-hint-hover: var(--color-light-4);
+  --color-form-label: var(--color-light-4);
+  --color-form-label-hover: var(--color-light-2);
+  --color-select-option-bg: transparent;
+}
+
+body.lrb-legacy-theme.theme-light .application.lore-rb-window :is(input, select),
+body.lrb-legacy-theme.theme-light .application.lore-rb-dialog :is(input, select) {
+  --input-background-color: var(--color-cool-4);
+  --input-border-color: transparent;
+  --input-text-color: var(--color-light-3);
+  --input-placeholder-color: var(--color-light-4);
+}
+
+body.lrb-legacy-theme.theme-light .application.lore-rb-window .window-content :is(a.button, button),
+body.lrb-legacy-theme.theme-light .application.lore-rb-dialog .window-content :is(a.button, button) {
+  --button-background-color: var(--color-cool-5-50);
+  --button-border-color: var(--color-light-5);
+  --button-text-color: var(--color-light-3);
+}
+
+body.lrb-legacy-theme.theme-light .application.lore-rb-window .window-content :is(a.button, button):disabled,
+body.lrb-legacy-theme.theme-light .application.lore-rb-dialog .window-content :is(a.button, button):disabled {
+  --button-background-color: var(--color-cool-5);
+  --button-border-color: transparent;
+  --button-text-color: var(--color-light-5);
+}
+
+body.lrb-legacy-theme.theme-light .application.lore-rb-window .window-resize-handle,
+body.lrb-legacy-theme.theme-light .application.lore-rb-dialog .window-resize-handle {
+  filter: invert(1);
+}
+
+:where(body.lrb-legacy-theme .application.lore-rb-window, body.lrb-legacy-theme .application.lore-rb-dialog) {
+  line-height: 1.25;
+}
+
+body.lrb-legacy-theme .application.lore-rb-window,
+body.lrb-legacy-theme .application.lore-rb-dialog,
+body.lrb-legacy-theme .application.lore-rb-window :is(button, a.button, input, select, textarea),
+body.lrb-legacy-theme .application.lore-rb-dialog :is(button, a.button, input, select, textarea) {
+  --color-shadow-primary: transparent;
+}
+
+:where(body.lrb-legacy-theme .application.lore-rb-window, body.lrb-legacy-theme .application.lore-rb-dialog) button {
+  width: auto;
+  height: var(--button-size, 2em);
+  min-height: var(--button-size, 2em);
+  margin: 0;
+  gap: 0.25rem;
+  font-weight: inherit;
+  line-height: normal;
+}
+
+:where(body.lrb-legacy-theme .application.lore-rb-window .standard-form, body.lrb-legacy-theme .application.lore-rb-dialog .standard-form) button {
+  --button-size: var(--input-height);
+}
+
+:where(body.lrb-legacy-theme .application.lore-rb-window .standard-form .form-footer, body.lrb-legacy-theme .application.lore-rb-dialog .standard-form .form-footer) > button {
+  --button-size: calc(1.25 * var(--input-height));
+}
+
+:where(body.lrb-legacy-theme .application.lore-rb-window, body.lrb-legacy-theme .application.lore-rb-dialog) .standard-form .form-footer > button {
+  min-width: auto;
+}
+
+body.lrb-legacy-theme .application.lore-rb-window,
+body.lrb-legacy-theme .application.lore-rb-dialog {
+  color-scheme: dark;
+}
+
+:where(body.lrb-legacy-theme .application.lore-rb-window, body.lrb-legacy-theme .application.lore-rb-dialog) input[type="file"] {
+  font: inherit;
+}
+
+:where(body.lrb-legacy-theme) .application:where(.lore-rb-window) textarea,
+:where(body.lrb-legacy-theme) .application:where(.lore-rb-dialog) textarea {
+  min-height: 60px;
+  line-height: inherit;
+}
+
+:where(body.lrb-legacy-theme) .application:where(.lore-rb-window) input[type="range"],
+:where(body.lrb-legacy-theme) .application:where(.lore-rb-dialog) input[type="range"] {
+  --range-track-border-color: var(--input-border-color);
+  height: var(--input-height);
+  border-radius: 4px;
+}
+
+:where(body.lrb-legacy-theme) .application:where(.lore-rb-window) input[type="range"]::-webkit-slider-runnable-track,
+:where(body.lrb-legacy-theme) .application:where(.lore-rb-dialog) input[type="range"]::-webkit-slider-runnable-track {
+  height: 4px;
+  background: var(--range-track-color);
+  border: 1px solid var(--range-track-border-color);
+  border-radius: 2px;
+  box-shadow: none;
+}
+
+:where(body.lrb-legacy-theme) .application:where(.lore-rb-window) input[type="range"]::-moz-range-track,
+:where(body.lrb-legacy-theme) .application:where(.lore-rb-dialog) input[type="range"]::-moz-range-track {
+  height: 4px;
+  background: var(--range-track-color);
+  border: 1px solid var(--range-track-border-color);
+  border-radius: 2px;
+  box-shadow: none;
+}
+
+:where(body.lrb-legacy-theme) .application:where(.lore-rb-window) input[type="range"]::-webkit-slider-thumb,
+:where(body.lrb-legacy-theme) .application:where(.lore-rb-dialog) input[type="range"]::-webkit-slider-thumb {
+  width: 12px;
+  height: 12px;
+  margin-top: -5px;
+  background: var(--range-thumb-background-color);
+  border: 1px solid var(--range-thumb-border-color);
+  border-radius: 4px;
+  box-shadow: none;
+}
+
+:where(body.lrb-legacy-theme) .application:where(.lore-rb-window) input[type="range"]::-moz-range-thumb,
+:where(body.lrb-legacy-theme) .application:where(.lore-rb-dialog) input[type="range"]::-moz-range-thumb {
+  width: 12px;
+  height: 12px;
+  background: var(--range-thumb-background-color);
+  border: 1px solid var(--range-thumb-border-color);
+  border-radius: 4px;
+  box-shadow: none;
+}
+
+body.lrb-legacy-theme .application.lore-rb-window input[type="range"]:disabled,
+body.lrb-legacy-theme .application.lore-rb-dialog input[type="range"]:disabled {
+  filter: grayscale(1);
+}
+
+:where(body.lrb-legacy-theme .application.lore-rb-window, body.lrb-legacy-theme .application.lore-rb-dialog) img:where(:not(figure img)) {
+  border: none;
+  border-radius: 0;
+}
+
+:where(body.lrb-legacy-theme .application.lore-rb-window, body.lrb-legacy-theme .application.lore-rb-dialog) select {
+  cursor: pointer;
+}
+
+:where(body.lrb-legacy-theme .application).lore-rb-window button > i,
+:where(body.lrb-legacy-theme .application).lore-rb-dialog button > i {
+  margin-right: 0;
+}
+
+body.lrb-legacy-theme .application.lore-rb-window .window-header button.header-control:hover,
+body.lrb-legacy-theme .application.lore-rb-dialog .window-header button.header-control:hover {
+  background: var(--button-hover-background-color);
+}

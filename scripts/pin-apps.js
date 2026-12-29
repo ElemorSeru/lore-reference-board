@@ -1,17 +1,110 @@
-import { loreRefBoard_renderCastCard, loreRefBoard_wireCastCardEvents } from "./cast-card.js";
-import { loreRefBoard_enrichJournalPage, loreRefBoard_getJournalPages, loreRefBoard_wirePageNav, loreRefBoard_resolveJournalRef } from "./journal-helpers.js";
+import { loreRefBoard_castTypingIn, loreRefBoard_loadCastGenerator, loreRefBoard_renderCastCard, loreRefBoard_resumeCastTyping, loreRefBoard_wireCastCardEvents } from "./cast-card.js";
+import { loreRefBoard_Dialog, loreRefBoard_isMove, loreRefBoard_openWindow, loreRefBoard_sceneBackgroundData } from "./compat.js";
+import { loreRefBoard_MODULE_ICON } from "./module-init.js";
+import { loreRefBoard_enrichJournalPage, loreRefBoard_getJournalPages, loreRefBoard_refreshJournalPage, loreRefBoard_wirePageNav, loreRefBoard_resolveJournalRef } from "./journal-helpers.js";
 import { loreRefBoard_getActiveNpcGenerator } from "./npc-generators.js";
-import { loreRefBoard_clearImageJournalLink, loreRefBoard_clearLoreForImage, loreRefBoard_getCastLinkForImage, loreRefBoard_getImageJournalMap, loreRefBoard_loadCastDataMap, loreRefBoard_saveCastEntry, loreRefBoard_saveImageJournalLink, loreRefBoard_saveLoreForImage, loreRefBoard_setCastLinkForImage } from "./storage.js";
-import { loreRefBoard_escapeHtml, loreRefBoard_showImageToPlayers } from "./utils.js";
+import { loreRefBoard_clearImageJournalLink, loreRefBoard_clearLoreForImage, loreRefBoard_getCastLinkForImage, loreRefBoard_getImageJournalMap, loreRefBoard_loadCastDataMap, loreRefBoard_saveCastEntry, loreRefBoard_saveImageJournalLink, loreRefBoard_saveLoreForImage, loreRefBoard_setCastLinkForImage, loreRefBoard_setImageActor } from "./storage.js";
+import { loreRefBoard_imageName, loreRefBoard_sbChanged } from "./switchboard.js";
+import { loreRefBoard_sbMountViewer } from "./switchboard-ui.js";
+import { loreRefBoard_decodeName, loreRefBoard_escapeHtml, loreRefBoard_keepScroll, loreRefBoard_showImageToPlayers } from "./utils.js";
 
-var { ApplicationV2, HandlebarsApplicationMixin, DialogV2 } = foundry.applications.api;
+var { ApplicationV2, HandlebarsApplicationMixin } = foundry.applications.api;
 
 const loreRefBoard_PIV_BASE_WIDTH = 520;
 const loreRefBoard_PIV_CAST_PANEL_WIDTH = 320;
 
+async function _loreRefBoard_createBlankActor(src, defaultName) {
+    const uid = foundry.utils.randomID();
+    let result;
+    try {
+        result = await loreRefBoard_Dialog.wait({
+            window: { title: game.i18n.localize("lore-reference-board.ImageViewer.CreateTokenTitle") },
+            classes: ["lore-rb-dialog"],
+            content: `<form>
+                    <div style="padding:6px 0">
+                        <label style="display:block;margin-bottom:4px;font-weight:bold">${game.i18n.localize("lore-reference-board.ImageViewer.ActorNameLabel")}</label>
+                        <input id="piv-actor-${uid}" type="text"
+                               value="${loreRefBoard_escapeHtml(defaultName)}" style="width:100%" autofocus />
+                    </div>
+                </form>`,
+            buttons: [
+                {
+                    action: "ok",
+                    label: game.i18n.localize("lore-reference-board.Common.Create"),
+                    default: true,
+                    callback: (_ev, btn) => btn.closest("dialog")?.querySelector(`#piv-actor-${uid}`)?.value ?? defaultName,
+                },
+                { action: "cancel", label: game.i18n.localize("lore-reference-board.Common.Cancel") },
+            ],
+            rejectClose: true,
+        });
+    } catch { return null; }
+    if (result === "cancel" || !result) return null;
+
+    const name = result.trim() || defaultName;
+    const types = game.documentTypes?.Actor ?? [];
+    const type = types.includes("npc") ? "npc"
+               : types.includes("character") ? "character"
+               : (types[0] ?? "npc");
+
+    return Actor.create({
+        name,
+        type,
+        img: src,
+        prototypeToken: { name, texture: { src } },
+    });
+}
+
+async function loreRefBoard_createTokenForImage({ pinId = null, src }) {
+    const defaultName = pinId
+        ? await loreRefBoard_imageName(pinId, src)
+        : loreRefBoard_decodeName(src.split("/").pop()).replace(/\.[^.]+$/, "");
+    const link = async actor => {
+        if (!pinId) return;
+        await loreRefBoard_setImageActor(pinId, src, actor);
+        loreRefBoard_sbChanged();
+    };
+
+    const generator = loreRefBoard_getActiveNpcGenerator();
+    if (generator) {
+        let mode;
+        try {
+            mode = await loreRefBoard_Dialog.wait({
+                window: { title: game.i18n.localize("lore-reference-board.ImageViewer.CreateTokenTitle") },
+                classes: ["lore-rb-dialog"],
+                position: { width: 480 },
+                content: `<p style="margin:0 0 14px">${game.i18n.format("lore-reference-board.ImageViewer.GeneratorPrompt", { module: generator.label })}</p>`,
+                buttons: [
+                    { action: "generated", label: game.i18n.localize("lore-reference-board.ImageViewer.GeneratorGenerated"), default: true, callback: () => "generated" },
+                    { action: "blank", label: game.i18n.localize("lore-reference-board.ImageViewer.GeneratorBlank"), callback: () => "blank" },
+                    { action: "cancel", label: game.i18n.localize("lore-reference-board.Common.Cancel") },
+                ],
+                rejectClose: true,
+            });
+        } catch { return null; }
+        if (mode === "cancel") return null;
+
+        if (mode === "generated") {
+            console.log(`[lore-reference-board] Generating with ${generator.label}`);
+            const made = await generator.adapter(generator.module, { name: defaultName, img: src, tokenImg: src });
+            const actor = Array.isArray(made) ? (made[0] ?? null) : null;
+            if (!actor) return null;
+            await link(actor);
+            if (pinId) ui.notifications.info(game.i18n.format("lore-reference-board.Switchboard.Linked", { name: loreRefBoard_escapeHtml(actor.name) }));
+            return actor;
+        }
+    }
+
+    const actor = await _loreRefBoard_createBlankActor(src, defaultName);
+    if (!actor) return null;
+    await link(actor);
+    ui.notifications.info(game.i18n.format(pinId ? "lore-reference-board.Switchboard.CreatedLinked" : "lore-reference-board.ImageViewer.CreatedActor", { name: loreRefBoard_escapeHtml(actor.name) }));
+    return actor;
+}
+
 class LoreRefBoardPinImageViewer extends HandlebarsApplicationMixin(ApplicationV2) {
 
-    constructor({ src, folderName, folderPath, pinId, tabId, galleryApp }, options = {}) {
+    constructor({ src, folderName, folderPath, pinId, tabId }, options = {}) {
         options.id = options.id ?? `lore-image-viewer-${foundry.utils.randomID()}`;
 
         const castLink = pinId ? loreRefBoard_getCastLinkForImage(pinId, src) : null;
@@ -29,8 +122,8 @@ class LoreRefBoardPinImageViewer extends HandlebarsApplicationMixin(ApplicationV
         this._folderPath = folderPath ?? "";
         this._pinId = pinId ?? null;
         this._tabId = tabId ?? null;
-        this._galleryApp = galleryApp ?? null;
         this._castShowBack = false;
+        this._castPlace = {};
         this._widthBeforeCastPanel = castActiveInitially ? loreRefBoard_PIV_BASE_WIDTH : null;
     }
 
@@ -46,15 +139,18 @@ class LoreRefBoardPinImageViewer extends HandlebarsApplicationMixin(ApplicationV
         }
     }
 
-    // separate window needs a manual re-render to sync
-    async _refreshGallery() {
-        if (this._galleryApp?.rendered) await this._galleryApp.render();
+    async _refreshCastViews() {
+        const gallery = foundry.applications.instances.get("lore-reference-board-gallery");
+        if (gallery?.rendered && gallery._pin?.id === this._pinId) await gallery.render();
+        const directory = foundry.applications.instances.get("lore-reference-board-cast-directory");
+        if (directory?.rendered) await directory.render();
     }
 
     get title() { return this._folderName || game.i18n.localize("lore-reference-board.ImageViewer.WindowTitle"); }
 
     static DEFAULT_OPTIONS = {
-        window: { resizable: true },
+        classes: ["lore-rb-window", "themed", "theme-dark"],
+        window: { icon: loreRefBoard_MODULE_ICON, resizable: true },
         position: { width: 520, height: 660 },
     };
 
@@ -63,10 +159,10 @@ class LoreRefBoardPinImageViewer extends HandlebarsApplicationMixin(ApplicationV
     };
 
     async _prepareContext(_options = {}) {
-        const fileName = this._src.split("/").pop();
-        const locationFolder = this._src.includes("/")
+        const fileName = loreRefBoard_decodeName(this._src.split("/").pop());
+        const locationFolder = loreRefBoard_decodeName(this._src.includes("/")
             ? this._src.substring(0, this._src.lastIndexOf("/"))
-            : this._src;
+            : this._src);
 
         let castActive = false;
         let castEntry = null;
@@ -82,12 +178,34 @@ class LoreRefBoardPinImageViewer extends HandlebarsApplicationMixin(ApplicationV
         }
         if (!castActive) this._castShowBack = false;
 
-        const castCardHtml = castActive ? loreRefBoard_renderCastCard(castEntry, { showBack: this._castShowBack }) : "";
+        if (castActive) await loreRefBoard_loadCastGenerator();
+        const castCardHtml = castActive ? loreRefBoard_renderCastCard(castEntry, { showBack: this._castShowBack, castId: this._castId }) : "";
 
         return { src: this._src, fileName, locationFolder, castActive, castEntry, castCardHtml };
     }
 
+    _preSyncPartState(partId, newElement, priorElement, state) {
+        super._preSyncPartState(partId, newElement, priorElement, state);
+        state.castTyping = loreRefBoard_castTypingIn(priorElement);
+    }
+
+    _syncPartState(partId, newElement, priorElement, state) {
+        super._syncPartState(partId, newElement, priorElement, state);
+        loreRefBoard_resumeCastTyping(newElement, state.castTyping);
+    }
+
+    _onDetach(from, to) {
+        super._onDetach?.(from, to);
+        this.render();
+    }
+
+    _onAttach(from, to) {
+        super._onAttach?.(from, to);
+        this.render();
+    }
+
     async _onRender(context, options) {
+        if (loreRefBoard_isMove(options)) return;
         const html = $(this.element);
 
         // Resolve image dimensions asynchronously
@@ -96,7 +214,7 @@ class LoreRefBoardPinImageViewer extends HandlebarsApplicationMixin(ApplicationV
             html.find(".piv-dimensions").text(`${img.naturalWidth} x ${img.naturalHeight}`);
         };
         img.onerror = () => {
-            html.find(".piv-dimensions").text("unknown");
+            html.find(".piv-dimensions").text(game.i18n.localize("lore-reference-board.ImageViewer.DimensionsUnknown"));
         };
         img.src = this._src;
 
@@ -111,17 +229,25 @@ class LoreRefBoardPinImageViewer extends HandlebarsApplicationMixin(ApplicationV
         html.find(".piv-btn-lore").on("click", () => this._openLore());
         html.find(".piv-btn-clipboard").on("click", () => this._copyUrl());
         html.find(".piv-btn-token").on("click", () => this._createToken());
-        html.find(".piv-btn-scene").on("click", () => this._createScene());
+        html.find(".piv-btn-scene").on("click", async (ev) => {
+            const button = ev.currentTarget;
+            button.disabled = true;
+            try { await this._createScene(); } finally { button.disabled = false; }
+        });
 
         // Cast toggle
         html.find(".piv-cast-toggle").on("click", () => this._onToggleCast());
 
+        loreRefBoard_sbMountViewer(this.element, { pinId: this._pinId, tabId: this._tabId, src: this._src });
+
         if (context.castActive && this._castId) {
             const hostEl = html.find(".piv-cast-card-host")[0];
             loreRefBoard_wireCastCardEvents(hostEl, this._castId, {
-                onChange: async () => { await this.render(); await this._refreshGallery(); },
+                onChange: async () => { await this.render(); await this._refreshCastViews(); },
+                onEdit: () => this._refreshCastViews(),
                 onFlip: () => { this._castShowBack = !this._castShowBack; this.render(); },
             });
+            loreRefBoard_keepScroll(html.find(".piv-cast-panel")[0], this._castPlace);
         }
     }
 
@@ -137,21 +263,21 @@ class LoreRefBoardPinImageViewer extends HandlebarsApplicationMixin(ApplicationV
             await loreRefBoard_setCastLinkForImage(this._pinId, this._src, link.castId, false);
             this._setCastPanelOpen(false);
             await this.render();
-            await this._refreshGallery();
+            await this._refreshCastViews();
             return;
         }
 
-        if (link && !link.active) {
+        if (link && !link.active && (link.castId in await loreRefBoard_loadCastDataMap())) {
             // resync to the existing linked card
             await loreRefBoard_setCastLinkForImage(this._pinId, this._src, link.castId, true);
             this._setCastPanelOpen(true);
             await this.render();
-            await this._refreshGallery();
+            await this._refreshCastViews();
             return;
         }
 
         const castId = foundry.utils.randomID();
-        const fileName = this._src.split("/").pop().replace(/\.[^.]+$/, "");
+        const fileName = loreRefBoard_decodeName(this._src.split("/").pop()).replace(/\.[^.]+$/, "");
         const entry = {
             id: castId,
             name: fileName,
@@ -175,7 +301,7 @@ class LoreRefBoardPinImageViewer extends HandlebarsApplicationMixin(ApplicationV
         await loreRefBoard_setCastLinkForImage(this._pinId, this._src, castId, true);
         this._setCastPanelOpen(true);
         await this.render();
-        await this._refreshGallery();
+        await this._refreshCastViews();
     }
 
     // Context Menu
@@ -191,11 +317,12 @@ class LoreRefBoardPinImageViewer extends HandlebarsApplicationMixin(ApplicationV
             </ul>
         `);
 
-        $("body").append(menu);
+        const page = this.element.ownerDocument;
+        $(page.body).append(menu);
         const mw = menu.outerWidth();
         const mh = menu.outerHeight();
-        const vw = window.innerWidth;
-        const vh = window.innerHeight;
+        const vw = page.defaultView.innerWidth;
+        const vh = page.defaultView.innerHeight;
         menu.css({
             left: Math.min(x, vw - mw - 4) + "px",
             top: Math.min(y, vh - mh - 4) + "px",
@@ -208,34 +335,35 @@ class LoreRefBoardPinImageViewer extends HandlebarsApplicationMixin(ApplicationV
         const dismiss = (ev) => {
             if (!$(ev.target).closest(".piv-ctx-menu").length) {
                 menu.remove();
-                $(document).off("mousedown", dismiss);
+                $(page).off("mousedown", dismiss);
             }
         };
-        setTimeout(() => $(document).on("mousedown", dismiss), 0);
+        setTimeout(() => $(page).on("mousedown", dismiss), 0);
     }
 
     // Actions
     _openLore() {
-        new LoreRefBoardPinLoreApp({
+        loreRefBoard_openWindow(new LoreRefBoardPinLoreApp({
             src: this._src,
-            imageName: this._src.split("/").pop().replace(/\.[^.]+$/, ""),
+            imageName: loreRefBoard_decodeName(this._src.split("/").pop()).replace(/\.[^.]+$/, ""),
             pinId: this._pinId,
             tabId: this._tabId,
-        }).render(true);
+        }));
     }
 
     _copyUrl() {
         navigator.clipboard.writeText(this._src)
             .then(() => ui.notifications.info(game.i18n.localize("lore-reference-board.ImageViewer.CopiedToClipboard")))
             .catch(() => {
-                const ta = document.createElement("textarea");
+                const page = this.element?.ownerDocument ?? document;
+                const ta = page.createElement("textarea");
                 ta.value = this._src;
                 ta.style.position = "fixed";
                 ta.style.opacity = "0";
-                document.body.appendChild(ta);
+                page.body.appendChild(ta);
                 ta.select();
-                document.execCommand("copy");
-                document.body.removeChild(ta);
+                page.execCommand("copy");
+                page.body.removeChild(ta);
                 ui.notifications.info(game.i18n.localize("lore-reference-board.ImageViewer.CopiedToClipboard"));
             });
     }
@@ -245,7 +373,7 @@ class LoreRefBoardPinImageViewer extends HandlebarsApplicationMixin(ApplicationV
     }
 
     _sendToChat() {
-        const fileName = this._src.split("/").pop();
+        const fileName = loreRefBoard_decodeName(this._src.split("/").pop());
         ChatMessage.create({
             content: `<figure style="margin:0;text-align:center">
                 <img src="${this._src}" alt="${loreRefBoard_escapeHtml(fileName)}"
@@ -257,91 +385,12 @@ class LoreRefBoardPinImageViewer extends HandlebarsApplicationMixin(ApplicationV
         });
     }
 
-    async _createToken() {
-        const fileName = this._src.split("/").pop();
-        const defaultName = fileName.replace(/\.[^.]+$/, "");
-
-        const generator = loreRefBoard_getActiveNpcGenerator();
-
-        if (!generator) {
-            await this._createBlankToken(defaultName);
-            return;
-        }
-
-        let mode;
-        try {
-            mode = await DialogV2.wait({
-                window: { title: game.i18n.localize("lore-reference-board.ImageViewer.CreateTokenTitle") },
-                classes: ["lore-rb-dialog"],
-                position: { width: 480 },
-                content: `<p style="margin:0 0 14px">${game.i18n.format("lore-reference-board.ImageViewer.GeneratorPrompt", { module: generator.label })}</p>`,
-                buttons: [
-                    { action: "generated", label: game.i18n.localize("lore-reference-board.ImageViewer.GeneratorGenerated"), default: true, callback: () => "generated" },
-                    { action: "blank", label: game.i18n.localize("lore-reference-board.ImageViewer.GeneratorBlank"), callback: () => "blank" },
-                    { action: "cancel", label: game.i18n.localize("lore-reference-board.Common.Cancel") },
-                ],
-                rejectClose: true,
-            });
-        } catch { return; }
-        if (mode === "cancel") return;
-
-        if (mode === "generated") {
-            console.log(`[lore-reference-board] Generating with ${generator.label}`);
-            await generator.adapter(generator.module, {
-                name: defaultName,
-                img: this._src,
-                tokenImg: this._src,
-            });
-        } else {
-            await this._createBlankToken(defaultName);
-        }
-    }
-
-    async _createBlankToken(defaultName) {
-        const uid = foundry.utils.randomID();
-        let result;
-        try {
-            result = await DialogV2.wait({
-                window: { title: game.i18n.localize("lore-reference-board.ImageViewer.CreateTokenTitle") },
-                classes: ["lore-rb-dialog"],
-                content: `<form>
-                        <div style="padding:6px 0">
-                            <label style="display:block;margin-bottom:4px;font-weight:bold">${game.i18n.localize("lore-reference-board.ImageViewer.ActorNameLabel")}</label>
-                            <input id="piv-actor-${uid}" type="text"
-                                   value="${loreRefBoard_escapeHtml(defaultName)}" style="width:100%" autofocus />
-                        </div>
-                    </form>`,
-                buttons: [
-                    {
-                        action: "ok",
-                        label: game.i18n.localize("lore-reference-board.Common.Create"),
-                        default: true,
-                        callback: (_ev, btn) => btn.closest("dialog")?.querySelector(`#piv-actor-${uid}`)?.value ?? defaultName,
-                    },
-                    { action: "cancel", label: game.i18n.localize("lore-reference-board.Common.Cancel") },
-                ],
-                rejectClose: true,
-            });
-        } catch { return; }
-        if (result === "cancel" || !result) return;
-
-        const name = result.trim() || defaultName;
-        const types = game.documentTypes?.Actor ?? [];
-        const type = types.includes("npc") ? "npc"
-                   : types.includes("character") ? "character"
-                   : (types[0] ?? "npc");
-
-        await Actor.create({
-            name,
-            type,
-            img: this._src,
-            prototypeToken: { name, texture: { src: this._src } },
-        });
-        ui.notifications.info(game.i18n.format("lore-reference-board.ImageViewer.CreatedActor", { name }));
+    _createToken() {
+        return loreRefBoard_createTokenForImage({ pinId: this._pinId, src: this._src });
     }
 
     async _createScene() {
-        const fileName = this._src.split("/").pop();
+        const fileName = loreRefBoard_decodeName(this._src.split("/").pop());
         const sceneName = fileName.replace(/\.[^.]+$/, "");
 
         const img = new Image();
@@ -353,15 +402,21 @@ class LoreRefBoardPinImageViewer extends HandlebarsApplicationMixin(ApplicationV
         const width = img.naturalWidth || 2000;
         const height = img.naturalHeight || 2000;
 
-        await Scene.create({
-            name: sceneName,
-            background: { src: this._src },
-            width,
-            height,
-            grid: { type: 1, size: 100 },
-            padding: 0.1,
-            navigation: true,
-        });
+        try {
+            await Scene.create({
+                name: sceneName,
+                ...loreRefBoard_sceneBackgroundData(this._src, sceneName),
+                width,
+                height,
+                grid: { type: 1, size: 100 },
+                padding: 0.1,
+                navigation: true,
+            });
+        } catch (err) {
+            console.error("[lore-reference-board] creating the scene failed:", err);
+            ui.notifications.error(game.i18n.localize("lore-reference-board.ImageViewer.CreateSceneFailed"));
+            return;
+        }
         ui.notifications.info(game.i18n.format("lore-reference-board.ImageViewer.CreatedScene", { name: sceneName }));
     }
 }
@@ -374,17 +429,19 @@ class LoreRefBoardPinLoreApp extends HandlebarsApplicationMixin(ApplicationV2) {
         options.id = options.id ?? `lore-pin-lore-${foundry.utils.randomID()}`;
         super(options);
         this._src = src;
-        this._imageName = imageName ?? src.split("/").pop().replace(/\.[^.]+$/, "");
+        this._imageName = imageName ?? loreRefBoard_decodeName(src.split("/").pop()).replace(/\.[^.]+$/, "");
         this._pinId = pinId ?? null;
         this._tabId = tabId ?? null;
         this._journalId = undefined;
+        this._journalPlace = {};
         this._updateHookId = null;
     }
 
     get title() { return this._imageName || game.i18n.localize("lore-reference-board.Lore.WindowTitle"); }
 
     static DEFAULT_OPTIONS = {
-        window: { resizable: true },
+        classes: ["lore-rb-window", "themed", "theme-dark"],
+        window: { icon: loreRefBoard_MODULE_ICON, resizable: true },
         position: { width: 560, height: 520 },
     };
 
@@ -419,7 +476,18 @@ class LoreRefBoardPinLoreApp extends HandlebarsApplicationMixin(ApplicationV2) {
         };
     }
 
+    _onDetach(from, to) {
+        super._onDetach?.(from, to);
+        this.render();
+    }
+
+    _onAttach(from, to) {
+        super._onAttach?.(from, to);
+        this.render();
+    }
+
     async _onRender(context, options) {
+        if (loreRefBoard_isMove(options)) return;
         const html = $(this.element);
 
         if (this._journalId) {
@@ -428,7 +496,7 @@ class LoreRefBoardPinLoreApp extends HandlebarsApplicationMixin(ApplicationV2) {
             html.find(".plr-btn-unlink").on("click", () => this._unlink());
             // Inject page nav above the content div for multi-page journals
             const contentEl = html.find(".plr-content")[0];
-            loreRefBoard_wirePageNav(contentEl, this._journalId);
+            loreRefBoard_wirePageNav(contentEl, this._journalId, this._journalPlace);
         } else {
             // Unlinked state
             const appEl = this.element;
@@ -487,8 +555,9 @@ class LoreRefBoardPinLoreApp extends HandlebarsApplicationMixin(ApplicationV2) {
         const entry = await loreRefBoard_resolveJournalRef(this._journalId);
         if (!entry) return;
         const watchedUuid = entry.uuid;
-        this._updateHookId = Hooks.on("updateJournalEntryPage", (page) => {
-            if (page.parent?.uuid === watchedUuid) this.render();
+        this._updateHookId = Hooks.on("updateJournalEntryPage", (page, changes) => {
+            if (page.parent?.uuid !== watchedUuid) return;
+            if (!loreRefBoard_refreshJournalPage(this.element?.querySelector(".plr-content"), page, changes)) this.render();
         });
     }
 
@@ -544,7 +613,7 @@ class LoreRefBoardPinLoreApp extends HandlebarsApplicationMixin(ApplicationV2) {
 
         let chosenName;
         try {
-            chosenName = await DialogV2.wait({
+            chosenName = await loreRefBoard_Dialog.wait({
                 window: { title: game.i18n.localize("lore-reference-board.Lore.NameEntryTitle") },
                 classes: ["lore-rb-dialog"],
                 content: `<form>
@@ -598,10 +667,11 @@ class LoreRefBoardPinLoreApp extends HandlebarsApplicationMixin(ApplicationV2) {
     }
 
     async _unlink() {
-        const confirmed = await DialogV2.confirm({
+        const confirmed = await loreRefBoard_Dialog.confirm({
             classes: ["lore-rb-dialog"],
+            position: { width: 400 },
             window: { title: game.i18n.localize("lore-reference-board.Lore.UnlinkTitle") },
-            content: `<p>${game.i18n.localize("lore-reference-board.Lore.UnlinkContent")}</p>`,
+            content: game.i18n.localize("lore-reference-board.Lore.UnlinkContent"),
             rejectClose: false,
         });
         if (!confirmed) return;
@@ -616,4 +686,4 @@ class LoreRefBoardPinLoreApp extends HandlebarsApplicationMixin(ApplicationV2) {
     }
 }
 
-export { LoreRefBoardPinImageViewer };
+export { LoreRefBoardPinImageViewer, loreRefBoard_createTokenForImage };

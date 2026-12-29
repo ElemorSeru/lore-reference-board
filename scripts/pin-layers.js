@@ -1,5 +1,5 @@
 import { loreRefBoard_MODULE_SCOPE } from "./module-init.js";
-import { _loreRefBoard_getSetting, loreRefBoard_clearAllImageJournalLinksForPin, loreRefBoard_clearLoreForImages, loreRefBoard_collectPinImages, loreRefBoard_getImageJournalMap, loreRefBoard_loadPinsForTab, loreRefBoard_loadTabs, loreRefBoard_savePinsForTab, loreRefBoard_saveTabs, loreRefBoard_setImageJournalMap } from "./storage.js";
+import { _loreRefBoard_flushPins, _loreRefBoard_getSetting, loreRefBoard_clearPinsData, loreRefBoard_collectPinImages, loreRefBoard_copyPinsData, loreRefBoard_loadPinsForTab, loreRefBoard_loadTabs, loreRefBoard_savePinsForTab, loreRefBoard_saveTabs } from "./storage.js";
 
 const loreRefBoard_LAYER_ALL = "__all__";
 
@@ -153,29 +153,28 @@ async function loreRefBoard_duplicateLayer(tabId, layerId) {
     await loreRefBoard_saveTabs(tabs);
 
     const pins = await loreRefBoard_loadPinsForTab(tabId);
-    const journalMap = loreRefBoard_getImageJournalMap();
-    const updatedJournalMap = { ...journalMap };
     const clones = [];
+    const copied = [];
     for (const p of pins) {
         if (p.layerId !== layerId) continue;
         const newId = foundry.utils.randomID();
         clones.push({ ...foundry.utils.deepClone(p), id: newId, layerId: newLayer.id });
-        if (journalMap[p.id]) updatedJournalMap[newId] = foundry.utils.deepClone(journalMap[p.id]);
+        copied.push([p.id, newId]);
     }
     if (clones.length) {
         await loreRefBoard_savePinsForTab(tabId, [...pins, ...clones]);
-        await loreRefBoard_setImageJournalMap(updatedJournalMap);
+        await loreRefBoard_copyPinsData(copied);
     }
     return newLayer.id;
 }
 
+// isGM is true for assistants too so check the role first
 function loreRefBoard_canDeleteLayers() {
-    if (game.user?.isGM) return true;
     if (game.user?.role === CONST.USER_ROLES.ASSISTANT) {
         try { return !!game.settings.get(loreRefBoard_MODULE_SCOPE, "allowAssistantLayerDelete"); }
         catch { return false; }
     }
-    return false;
+    return !!game.user?.isGM;
 }
 
 // Tier 2: notify other connected GM level clients that a layer was deleted
@@ -206,13 +205,12 @@ async function loreRefBoard_deleteLayer(tabId, layerId) {
 
     const pins = await loreRefBoard_loadPinsForTab(tabId);
     const doomed = pins.filter(p => p.layerId === layerId);
-    const imgs = doomed.flatMap(p => loreRefBoard_collectPinImages(p));
-    if (imgs.length) await loreRefBoard_clearLoreForImages(imgs);
-    for (const p of doomed) await loreRefBoard_clearAllImageJournalLinksForPin(p.id);
+    await loreRefBoard_clearPinsData(doomed);
 
+    await loreRefBoard_savePinsForTab(tabId, pins.filter(p => p.layerId !== layerId));
+    await _loreRefBoard_flushPins();
     tab.layers.splice(idx, 1);
     await loreRefBoard_saveTabs(tabs);
-    await loreRefBoard_savePinsForTab(tabId, pins.filter(p => p.layerId !== layerId));
     return { deletedPins: doomed.length };
 }
 

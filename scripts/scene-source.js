@@ -1,9 +1,24 @@
 import { loreRefBoard_getSceneBackgroundSrc, loreRefBoard_getSceneImageList } from "./compat.js";
 import { loreRefBoard_clearAllPinsForTab, loreRefBoard_loadTabs, loreRefBoard_saveTabs } from "./storage.js";
+import { loreRefBoard_isVideoPath } from "./utils.js";
 
 function loreRefBoard_decodeImageSize(src) {
     return new Promise((resolve) => {
         if (!src) { resolve({ w: 0, h: 0 }); return; }
+        if (loreRefBoard_isVideoPath(src)) {
+            const video = document.createElement("video");
+            const sized = () => {
+                video.onloadedmetadata = video.onerror = null;
+                resolve({ w: video.videoWidth || 0, h: video.videoHeight || 0 });
+                video.removeAttribute("src");
+                video.load();
+            };
+            video.preload = "metadata";
+            video.onloadedmetadata = sized;
+            video.onerror = sized;
+            video.src = src;
+            return;
+        }
         const img = new Image();
         img.src = src;
         const done = () => resolve({ w: img.naturalWidth || 0, h: img.naturalHeight || 0 });

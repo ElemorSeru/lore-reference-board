@@ -1,6 +1,7 @@
+import { loreRefBoard_byId, loreRefBoard_find } from "./compat.js";
 import { loreRefBoard_resolveJournalRef } from "./journal-helpers.js";
 import { loreRefBoard_loadTabs } from "./storage.js";
-import { loreRefBoard_escapeHtml, loreRefBoard_highlightPdfTextLayer } from "./utils.js";
+import { loreRefBoard_decodeName, loreRefBoard_escapeHtml, loreRefBoard_highlightPdfTextLayer, loreRefBoard_htmlToText, loreRefBoard_loadLib, loreRefBoard_openPdf, loreRefBoard_viewOf } from "./utils.js";
 
 const loreRefBoard_SEARCH_CACHE_PFX = "lrb-sc2";
 const loreRefBoard_SEARCH_STATE_PFX = "lrb-ss";
@@ -10,28 +11,32 @@ const loreRefBoard_SEARCH_DEBOUNCE_MS = 280;
 
 const loreRefBoard_memIndex = new Map();
 let loreRefBoard_searchCellObs = null;
-let loreRefBoard_searchDragCleanup = null;
 let loreRefBoard_searchIsDragging = false;
 let loreRefBoard_searchDebounceTimer = null;
 const loreRefBoard_searchCollapsedIds = new Set();
+const loreRefBoard_SEARCH_PAGE = 50;
+const loreRefBoard_searchShown = new Map();
+const loreRefBoard_searchLower = new WeakMap();
 const loreRefBoard_indexProgress = new Map();
 const loreRefBoard_indexCanceled = new Set();
+const loreRefBoard_indexWork = new Set();
 
 function loreRefBoard_indexBadgeAnchor(id) {
     if (id.startsWith("doc::")) {
         const app = game.loreReferenceBoardAppInstance;
         if (!app?.rendered || app.activeTab !== id.slice(5)) return null;
-        return document.getElementById("lr-doc-pane");
+        const pane = loreRefBoard_byId("lr-doc-pane");
+        return pane?.querySelector(":scope > .lrt-doc-file-bar, :scope > .lrt-doc-linked-bar") ?? pane;
     }
     if (id.startsWith("ref::")) {
-        return document.querySelector(`.lrt-ref-cell[data-cell-id="${id.slice(5)}"] .lrt-ref-cell-header`);
+        return loreRefBoard_find(`.lrt-ref-cell[data-cell-id="${id.slice(5)}"] .lrt-ref-cell-header`);
     }
     return null;
 }
 
 function loreRefBoard_updateIndexBadge(id) {
     const prog = loreRefBoard_indexProgress.get(id);
-    let badge = document.querySelector(`.lrb-index-badge[data-index-id="${id}"]`);
+    let badge = loreRefBoard_find(`.lrb-index-badge[data-index-id="${id}"]`);
     if (!prog) { badge?.remove(); return; }
     const anchor = loreRefBoard_indexBadgeAnchor(id);
     if (!anchor) { badge?.remove(); return; }
@@ -49,7 +54,7 @@ function loreRefBoard_updateIndexBadge(id) {
             loreRefBoard_indexProgress.delete(id);
             loreRefBoard_updateIndexBadge(id);
         });
-        anchor.appendChild(badge);
+        anchor.insertBefore(badge, anchor.querySelector(".lrt-doc-btn"));
     }
     badge.querySelector(".lrb-index-badge-text").textContent =
         game.i18n.format("lore-reference-board.Search.IndexingPages", { done: prog.done, total: prog.total });
@@ -73,14 +78,15 @@ function loreRefBoard_indexProgressEnd(id) {
 }
 
 
-function loreRefBoard_clearSearchCache() {
-    const pfx = loreRefBoard_searchWorldKey(loreRefBoard_SEARCH_CACHE_PFX) + "::";
-    Object.keys(localStorage).filter(k => k.startsWith(pfx)).forEach(k => localStorage.removeItem(k));
+async function loreRefBoard_clearSearchCache() {
+    await loreRefBoard_searchCacheReady();
+    loreRefBoard_storedIndex.clear();
     loreRefBoard_memIndex.clear();
+    await loreRefBoard_searchDbWrite(store => store.delete(loreRefBoard_searchDbRange()));
 }
 
 async function loreRefBoard_forceIndexAll(onProgress, shouldCancel) {
-    loreRefBoard_clearSearchCache();
+    await loreRefBoard_clearSearchCache();
     const tabs = await loreRefBoard_loadTabs();
     const items = [];
     for (const tab of tabs) {
@@ -100,6 +106,7 @@ async function loreRefBoard_forceIndexAll(onProgress, shouldCancel) {
         }
         onProgress?.(++done, items.length);
     }
+    await Promise.allSettled([...loreRefBoard_indexWork]);
     loreRefBoard_maybeRefreshSearch();
     // canceled while the last source was indexing
     return !shouldCancel?.();
@@ -111,74 +118,260 @@ function loreRefBoard_searchWorldKey(pfx) {
 
 function loreRefBoard_searchHash(s) {
     let h = 0;
-    const n = Math.min(s.length, 5000);
-    for (let i = 0; i < n; i++) h = (Math.imul(31, h) + s.charCodeAt(i)) | 0;
-    return h.toString(36);
+    for (let i = 0; i < s.length; i++) h = (Math.imul(31, h) + s.charCodeAt(i)) | 0;
+    return `${s.length.toString(36)}-${h.toString(36)}`;
 }
 
-function loreRefBoard_loadCachedIndex(id) {
+// page edits don't touch the journal's modified time
+function loreRefBoard_journalStamp(entry) {
+    const pages = (entry?.pages?.contents ?? []).map(p => `${p.id}:${p._stats?.modifiedTime ?? 0}`).join(",");
+    return `${entry?._stats?.modifiedTime ?? 0}|${loreRefBoard_searchHash(pages)}`;
+}
+
+async function loreRefBoard_fileStamp(path) {
     try {
-        const raw = localStorage.getItem(`${loreRefBoard_searchWorldKey(loreRefBoard_SEARCH_CACHE_PFX)}::${id}`);
-        return raw ? JSON.parse(raw) : null;
+        const r = await fetch(path, { method: "HEAD" });
+        if (!r.ok) return null;
+        const stamp = `${r.headers.get("last-modified") ?? ""}|${r.headers.get("content-length") ?? ""}`;
+        return stamp === "|" ? null : stamp;
     } catch { return null; }
 }
 
+function loreRefBoard_recheckFile(id, path, cached, reindex) {
+    loreRefBoard_fileStamp(path).then(stamp => {
+        if (loreRefBoard_memIndex.get(id) !== cached) return;
+        if ("stamp" in cached && (!stamp || stamp === cached.stamp)) return;
+        loreRefBoard_dropCachedIndex(id);
+        reindex().catch(() => {});
+    });
+}
+
+const loreRefBoard_fileChecks = new Set();
+
+function loreRefBoard_rewarm(id, path, reindex) {
+    if (loreRefBoard_fileChecks.has(id)) return;
+    loreRefBoard_fileChecks.add(id);
+    const rec = loreRefBoard_memIndex.get(id);
+    if (!rec) return;
+    if ("stamp" in rec) {
+        loreRefBoard_recheckFile(id, path, rec, reindex);
+        return;
+    }
+    if (!("hash" in rec)) return;
+    fetch(path).then(r => (r.ok ? r.text() : null)).then(raw => {
+        if (raw === null || loreRefBoard_memIndex.get(id) !== rec || loreRefBoard_searchHash(raw) === rec.hash) return;
+        loreRefBoard_memIndex.delete(id);
+        return reindex();
+    }).catch(() => {});
+}
+
+async function loreRefBoard_reindexJournal(journal, deleted = false) {
+    const mentions = ref => !!ref && String(ref).includes(journal.id);
+    let touched = false;
+    for (const tab of await loreRefBoard_loadTabs()) {
+        if (tab.type === "document" && tab.docType === "journal" && mentions(tab.docRef)) {
+            loreRefBoard_dropCachedIndex(`doc::${tab.id}`);
+            if (!deleted) await loreRefBoard_indexDocTab(tab);
+            touched = true;
+        }
+        if (tab.type !== "reference") continue;
+        for (const c of (tab.cells ?? [])) {
+            if (c.docType !== "JournalEntry" || !mentions(c.docUuid)) continue;
+            loreRefBoard_dropCachedIndex(`ref::${c.id}`);
+            if (!deleted) await loreRefBoard_indexRefCell(c, c.name || (c.filePath ?? "").split("/").pop() || "Cell", tab.id);
+            touched = true;
+        }
+    }
+    if (touched) loreRefBoard_maybeRefreshSearch();
+}
+
+function loreRefBoard_journalChanged(journal, deleted = false) {
+    if (!journal?.id || !loreRefBoard_memIndex.size) return;
+    loreRefBoard_reindexJournal(journal, deleted).catch(err => console.warn("[lore-reference-board] reindex after a journal edit failed:", err));
+}
+
+Hooks.on("createJournalEntryPage", page => loreRefBoard_journalChanged(page.parent));
+Hooks.on("updateJournalEntryPage", page => loreRefBoard_journalChanged(page.parent));
+Hooks.on("deleteJournalEntryPage", page => loreRefBoard_journalChanged(page.parent));
+Hooks.on("updateJournalEntry", journal => loreRefBoard_journalChanged(journal));
+Hooks.on("deleteJournalEntry", journal => loreRefBoard_journalChanged(journal, true));
+
+const loreRefBoard_SEARCH_DB = "lore-reference-board-search";
+const loreRefBoard_storedIndex = new Map();
+let loreRefBoard_searchDbOpening = null;
+let loreRefBoard_searchCacheLoading = null;
+
+// large PDFs can exhaust localStorage shared with client settings
+function loreRefBoard_openSearchDb() {
+    loreRefBoard_searchDbOpening ??= new Promise(resolve => {
+        let request;
+        try { request = indexedDB.open(loreRefBoard_SEARCH_DB, 1); }
+        catch { resolve(null); return; }
+        request.onupgradeneeded = () => request.result.createObjectStore("index");
+        request.onsuccess = () => resolve(request.result);
+        request.onerror = () => resolve(null);
+        request.onblocked = () => resolve(null);
+    });
+    return loreRefBoard_searchDbOpening;
+}
+
+function loreRefBoard_searchDbKey(id) {
+    return `${game.world?.id ?? "x"}::${id}`;
+}
+
+function loreRefBoard_searchDbRange() {
+    const pfx = loreRefBoard_searchDbKey("");
+    return IDBKeyRange.bound(pfx, pfx + "\uffff");
+}
+
+function loreRefBoard_searchDbWrite(change) {
+    return loreRefBoard_openSearchDb().then(db => {
+        if (!db) return;
+        return new Promise(resolve => {
+            const tx = db.transaction("index", "readwrite");
+            change(tx.objectStore("index"));
+            tx.oncomplete = tx.onerror = tx.onabort = () => resolve();
+        });
+    }).catch(err => console.warn("[lore-reference-board] search cache write failed:", err));
+}
+
+function loreRefBoard_searchCacheReady() {
+    loreRefBoard_searchCacheLoading ??= (async () => {
+        const db = await loreRefBoard_openSearchDb();
+        const pfx = loreRefBoard_searchDbKey("");
+        if (db) {
+            await new Promise(resolve => {
+                const request = db.transaction("index").objectStore("index").openCursor(loreRefBoard_searchDbRange());
+                request.onsuccess = () => {
+                    const cursor = request.result;
+                    if (!cursor) return resolve();
+                    loreRefBoard_storedIndex.set(String(cursor.key).slice(pfx.length), cursor.value);
+                    cursor.continue();
+                };
+                request.onerror = () => resolve();
+            });
+        }
+        loreRefBoard_adoptOldSearchCache();
+    })().catch(err => console.warn("[lore-reference-board] search cache unavailable:", err));
+    return loreRefBoard_searchCacheLoading;
+}
+
+function loreRefBoard_adoptOldSearchCache() {
+    const pfx = loreRefBoard_searchWorldKey(loreRefBoard_SEARCH_CACHE_PFX) + "::";
+    let keys = [];
+    try { keys = Object.keys(localStorage).filter(k => k.startsWith(pfx)); } catch { return; }
+    for (const key of keys) {
+        const id = key.slice(pfx.length);
+        try {
+            const entry = JSON.parse(localStorage.getItem(key));
+            if (entry && !loreRefBoard_storedIndex.has(id)) loreRefBoard_saveCachedIndex(id, entry);
+        } catch (err) {
+            console.warn("[lore-reference-board] dropped an unreadable search record:", id, err);
+        }
+        localStorage.removeItem(key);
+    }
+}
+
+function loreRefBoard_loadCachedIndex(id) {
+    return loreRefBoard_storedIndex.get(id) ?? null;
+}
+
 function loreRefBoard_saveCachedIndex(id, entry) {
-    try {
-        localStorage.setItem(
-            `${loreRefBoard_searchWorldKey(loreRefBoard_SEARCH_CACHE_PFX)}::${id}`,
-            JSON.stringify(entry)
-        );
-    } catch {}
+    loreRefBoard_storedIndex.set(id, entry);
+    loreRefBoard_searchDbWrite(store => store.put(entry, loreRefBoard_searchDbKey(id)));
 }
 
 function loreRefBoard_dropCachedIndex(id) {
-    try {
-        localStorage.removeItem(`${loreRefBoard_searchWorldKey(loreRefBoard_SEARCH_CACHE_PFX)}::${id}`);
-        loreRefBoard_memIndex.delete(id);
-    } catch {}
+    loreRefBoard_memIndex.delete(id);
+    loreRefBoard_storedIndex.delete(id);
+    loreRefBoard_searchDbWrite(store => store.delete(loreRefBoard_searchDbKey(id)));
 }
 
-function loreRefBoard_htmlToText(html) {
-    const tmp = document.createElement("div");
-    tmp.innerHTML = html;
-    return tmp.innerText || tmp.textContent || "";
+function loreRefBoard_startIndexing(id, placeholder) {
+    loreRefBoard_memIndex.set(id, placeholder);
+    return () => loreRefBoard_memIndex.get(id) === placeholder;
 }
 
-async function loreRefBoard_pdfToChunks(path, progressId = null) {
+function loreRefBoard_trackWork(work) {
+    loreRefBoard_indexWork.add(work);
+    work.finally(() => loreRefBoard_indexWork.delete(work)).catch(() => {});
+    return work;
+}
+
+const loreRefBoard_HEAVY_LIMIT = 2;
+const loreRefBoard_heavyQueue = [];
+let loreRefBoard_heavyRunning = 0;
+
+function loreRefBoard_runHeavy(job) {
+    return new Promise((resolve, reject) => {
+        loreRefBoard_heavyQueue.push({ job, resolve, reject });
+        loreRefBoard_pumpHeavy();
+    });
+}
+
+function loreRefBoard_pumpHeavy() {
+    while (loreRefBoard_heavyRunning < loreRefBoard_HEAVY_LIMIT && loreRefBoard_heavyQueue.length) {
+        const { job, resolve, reject } = loreRefBoard_heavyQueue.shift();
+        loreRefBoard_heavyRunning++;
+        Promise.resolve().then(job).then(resolve, reject).finally(() => {
+            loreRefBoard_heavyRunning--;
+            loreRefBoard_pumpHeavy();
+        });
+    }
+}
+
+function loreRefBoard_pdfPageText(items) {
+    let text = "", spaced = "";
+    for (const item of items) {
+        text += item.str + (item.hasEOL ? " " : "");
+        spaced += item.str + " ";
+    }
+    const tidy = s => s.replace(/\s+/g, " ").trim();
+    return { text: tidy(text), spaced: tidy(spaced) };
+}
+
+async function loreRefBoard_pdfToChunks(path, progressId = null, current = () => true) {
+    let task = null;
     try {
-        const lib = globalThis.pdfjsLib;
+        if (!current()) return null;
+        const lib = await loreRefBoard_loadLib("pdf").catch(() => null);
         if (!lib) return null;
         const resp = await fetch(path);
         if (!resp.ok) return null;
         const buf = await resp.arrayBuffer();
-        const pdf = await lib.getDocument({ data: buf }).promise;
+        if (!current()) return null;
+        task = loreRefBoard_openPdf(lib, buf);
+        const pdf = await task.promise;
         if (progressId) loreRefBoard_indexProgressStart(progressId, pdf.numPages);
         const chunks = [];
         for (let i = 1; i <= pdf.numPages; i++) {
+            if (!current()) return null;
             if (progressId && loreRefBoard_indexCanceled.has(progressId)) return "canceled";
             const pg = await pdf.getPage(i);
             const ct = await pg.getTextContent();
-            const text = ct.items.map(it => it.str).join(" ").trim();
-            if (text) chunks.push({ text, location: { page: i } });
+            const { text, spaced } = loreRefBoard_pdfPageText(ct.items);
+            if (text) chunks.push(spaced === text ? { text, location: { page: i } } : { text, alt: spaced, location: { page: i } });
             if (progressId) loreRefBoard_indexProgressStep(progressId, i, pdf.numPages);
         }
-        return chunks.length ? chunks : null;
+        return chunks;
     } catch (err) {
         console.warn("[lore-reference-board] PDF indexing failed:", err);
         return null;
     } finally {
-        if (progressId) loreRefBoard_indexProgressEnd(progressId);
+        task?.destroy();
+        if (progressId && current()) loreRefBoard_indexProgressEnd(progressId);
     }
 }
 
-async function loreRefBoard_docxToText(path) {
+async function loreRefBoard_docxToText(path, current = () => true) {
     try {
-        if (!window.mammoth) return null;
+        if (!current()) return null;
+        const mammoth = await loreRefBoard_loadLib("mammoth").catch(() => null);
+        if (!mammoth) return null;
         const resp = await fetch(path);
         if (!resp.ok) return null;
         const arrayBuffer = await resp.arrayBuffer();
-        const result = await window.mammoth.convertToHtml({ arrayBuffer });
+        const result = await mammoth.convertToHtml({ arrayBuffer });
         return loreRefBoard_htmlToText(result.value ?? "");
     } catch (err) {
         console.warn("[lore-reference-board] DOCX indexing failed:", err);
@@ -188,9 +381,9 @@ async function loreRefBoard_docxToText(path) {
 
 function loreRefBoard_maybeRefreshSearch() {
     try {
-        const panel = document.getElementById("lr-search-panel");
+        const panel = loreRefBoard_byId("lr-search-panel");
         if (!panel) return;
-        const input = document.getElementById("lr-search-input");
+        const input = loreRefBoard_byId("lr-search-input");
         const q = input?.value ?? "";
         if (!q || q.trim().length < 2) return;
         const results = loreRefBoard_runSearch(q);
@@ -202,6 +395,7 @@ function loreRefBoard_maybeRefreshSearch() {
 }
 
 async function loreRefBoard_indexDocTab(tab, awaitHeavy = false) {
+    await loreRefBoard_searchCacheReady();
     const id = `doc::${tab.id}`;
     const docType = tab.docType ?? null;
     const docRef = tab.docRef ?? null;
@@ -221,10 +415,11 @@ async function loreRefBoard_indexDocTab(tab, awaitHeavy = false) {
         const _exJ = loreRefBoard_memIndex.get(id);
         if (_exJ && _exJ.docRef !== docRef) loreRefBoard_dropCachedIndex(id);
         if (loreRefBoard_memIndex.has(id)) return;
-        loreRefBoard_memIndex.set(id, { id, name, type: "indexing", chunks: [], docRef });
+        const current = loreRefBoard_startIndexing(id, { id, name, type: "indexing", chunks: [], docRef });
         const entry = await loreRefBoard_resolveJournalRef(docRef);
+        if (!current()) return;
         if (!entry) { loreRefBoard_memIndex.delete(id); return; }
-        const modTime = entry._stats?.modifiedTime ?? 0;
+        const modTime = loreRefBoard_journalStamp(entry);
         const cached = loreRefBoard_loadCachedIndex(id);
         if (cached?.docRef === docRef && cached?.lastModified === modTime) {
             loreRefBoard_memIndex.set(id, cached);
@@ -248,26 +443,40 @@ async function loreRefBoard_indexDocTab(tab, awaitHeavy = false) {
     if (docType === "pdf") {
         const _exP = loreRefBoard_memIndex.get(id);
         if (_exP && _exP.docRef !== docRef) loreRefBoard_dropCachedIndex(id);
-        if (loreRefBoard_memIndex.has(id)) return;
+        if (loreRefBoard_memIndex.has(id)) return loreRefBoard_rewarm(id, docRef, () => loreRefBoard_indexDocTab(tab));
+        loreRefBoard_fileChecks.add(id);
         const cached = loreRefBoard_loadCachedIndex(id);
-        if (cached?.docRef === docRef) { loreRefBoard_memIndex.set(id, cached); return; }
-        if (!globalThis.pdfjsLib) {
-            loreRefBoard_memIndex.set(id, { id, name, type: "pdf-unavailable", chunks: [], docRef });
+        if (cached?.docRef === docRef && cached.v === 2) {
+            loreRefBoard_memIndex.set(id, cached);
+            loreRefBoard_recheckFile(id, docRef, cached, () => loreRefBoard_indexDocTab(tab));
             return;
         }
-        loreRefBoard_memIndex.set(id, { id, name, type: "pdf-indexing", chunks: [], docRef });
-        const work = (async () => {
-            const chunks = await loreRefBoard_pdfToChunks(docRef, id);
+        const current = loreRefBoard_startIndexing(id, { id, name, type: "pdf-indexing", chunks: [], docRef });
+        const work = loreRefBoard_trackWork((async () => {
+            if (!(await loreRefBoard_loadLib("pdf").catch(() => null))) {
+                if (!current()) return;
+                loreRefBoard_memIndex.set(id, { id, name, type: "pdf-unavailable", chunks: [], docRef });
+                loreRefBoard_maybeRefreshSearch();
+                return;
+            }
+            const stamp = await loreRefBoard_fileStamp(docRef);
+            const chunks = await loreRefBoard_runHeavy(() => loreRefBoard_pdfToChunks(docRef, id, current));
+            if (!current()) return;
             if (chunks === "canceled") {
                 loreRefBoard_memIndex.set(id, { id, name, type: "canceled", chunks: [], docRef });
                 return;
             }
-            if (!chunks) return;
-            const rec = { id, name, type: "pdf", chunks, docRef };
+            if (!chunks) {
+                // don't cache failed reads. The file may be fixed
+                loreRefBoard_memIndex.set(id, { id, name: name, type: "pdf", chunks: [], docRef: docRef, stamp: null });
+                loreRefBoard_maybeRefreshSearch();
+                return;
+            }
+            const rec = { id, name, type: "pdf", chunks, docRef, stamp, v: 2 };
             loreRefBoard_memIndex.set(id, rec);
             loreRefBoard_saveCachedIndex(id, rec);
             loreRefBoard_maybeRefreshSearch();
-        })();
+        })());
         if (awaitHeavy) await work;
         return;
     }
@@ -275,39 +484,56 @@ async function loreRefBoard_indexDocTab(tab, awaitHeavy = false) {
     if (docType === "docx") {
         const _exD = loreRefBoard_memIndex.get(id);
         if (_exD && _exD.docRef !== docRef) loreRefBoard_dropCachedIndex(id);
-        if (loreRefBoard_memIndex.has(id)) return;
+        if (loreRefBoard_memIndex.has(id)) return loreRefBoard_rewarm(id, docRef, () => loreRefBoard_indexDocTab(tab));
+        loreRefBoard_fileChecks.add(id);
         const cached = loreRefBoard_loadCachedIndex(id);
-        if (cached?.docRef === docRef) { loreRefBoard_memIndex.set(id, cached); return; }
-        if (!window.mammoth) {
-            loreRefBoard_memIndex.set(id, { id, name, type: "docx-unavailable", chunks: [], docRef });
+        if (cached?.docRef === docRef) {
+            loreRefBoard_memIndex.set(id, cached);
+            loreRefBoard_recheckFile(id, docRef, cached, () => loreRefBoard_indexDocTab(tab));
             return;
         }
-        loreRefBoard_memIndex.set(id, { id, name, type: "docx-indexing", chunks: [], docRef });
-        (async () => {
-            const text = await loreRefBoard_docxToText(docRef);
-            if (text === null) return;
-            const rec = { id, name, type: "docx", chunks: [{ text, location: {} }], docRef };
+        const current = loreRefBoard_startIndexing(id, { id, name, type: "docx-indexing", chunks: [], docRef });
+        const work = loreRefBoard_trackWork((async () => {
+            if (!(await loreRefBoard_loadLib("mammoth").catch(() => null))) {
+                if (!current()) return;
+                loreRefBoard_memIndex.set(id, { id, name, type: "docx-unavailable", chunks: [], docRef });
+                loreRefBoard_maybeRefreshSearch();
+                return;
+            }
+            const stamp = await loreRefBoard_fileStamp(docRef);
+            const text = await loreRefBoard_runHeavy(() => loreRefBoard_docxToText(docRef, current));
+            if (!current()) return;
+            if (text === null) {
+                loreRefBoard_memIndex.set(id, { id, name, type: "docx", chunks: [], docRef, stamp: null });
+                loreRefBoard_maybeRefreshSearch();
+                return;
+            }
+            const rec = { id, name, type: "docx", chunks: [{ text, location: {} }], docRef, stamp };
             loreRefBoard_memIndex.set(id, rec);
             loreRefBoard_saveCachedIndex(id, rec);
             loreRefBoard_maybeRefreshSearch();
-        })();
+        })());
+        if (awaitHeavy) await work;
         return;
     }
 
     // txt, md, html
     const _exT = loreRefBoard_memIndex.get(id);
     if (_exT && _exT.docRef !== docRef) loreRefBoard_dropCachedIndex(id);
-    if (loreRefBoard_memIndex.has(id)) return;
-    loreRefBoard_memIndex.set(id, { id, name, type: "indexing", chunks: [], docRef });
+    if (loreRefBoard_memIndex.has(id)) return loreRefBoard_rewarm(id, docRef, () => loreRefBoard_indexDocTab(tab));
+    loreRefBoard_fileChecks.add(id);
+    const current = loreRefBoard_startIndexing(id, { id, name, type: "indexing", chunks: [], docRef });
     const cached = loreRefBoard_loadCachedIndex(id);
     try {
         const resp = await fetch(docRef);
+        if (!current()) return;
         if (!resp.ok) {
             console.warn(`[lore-reference-board] fetch failed for ${docRef}: ${resp.status}`);
             loreRefBoard_memIndex.delete(id);
             return;
         }
         const raw = await resp.text();
+        if (!current()) return;
         const hash = loreRefBoard_searchHash(raw);
         if (cached?.hash === hash) {
             loreRefBoard_memIndex.set(id, cached);
@@ -320,13 +546,14 @@ async function loreRefBoard_indexDocTab(tab, awaitHeavy = false) {
         loreRefBoard_saveCachedIndex(id, rec);
     } catch (err) {
         console.warn(`[lore-reference-board] indexing failed for ${docRef}:`, err);
-        loreRefBoard_memIndex.delete(id);
+        if (current()) loreRefBoard_memIndex.delete(id);
         return;
     }
     loreRefBoard_maybeRefreshSearch();
 }
 
 async function loreRefBoard_indexRefCell(cell, cellName, tabId = null, awaitHeavy = false) {
+    await loreRefBoard_searchCacheReady();
     const id = `ref::${cell.id}`;
 
     if (cell.docType === "file") {
@@ -341,42 +568,60 @@ async function loreRefBoard_indexRefCell(cell, cellName, tabId = null, awaitHeav
         if (fType === "pdf") {
             const _exRP = loreRefBoard_memIndex.get(id);
             if (_exRP && _exRP.docRef !== fPath) loreRefBoard_dropCachedIndex(id);
-            if (loreRefBoard_memIndex.has(id)) return;
+            if (loreRefBoard_memIndex.has(id)) return loreRefBoard_rewarm(id, fPath, () => loreRefBoard_indexRefCell(cell, cellName, tabId));
+            loreRefBoard_fileChecks.add(id);
             const cached = loreRefBoard_loadCachedIndex(id);
-            if (cached?.docRef === fPath) { loreRefBoard_memIndex.set(id, cached); return; }
-            if (!globalThis.pdfjsLib) {
-                loreRefBoard_memIndex.set(id, { id, name: cellName, type: "pdf-unavailable", chunks: [], docRef: fPath, parentTabId: tabId });
+            if (cached?.docRef === fPath && cached.v === 2) {
+                loreRefBoard_memIndex.set(id, cached);
+                loreRefBoard_recheckFile(id, fPath, cached, () => loreRefBoard_indexRefCell(cell, cellName, tabId));
                 return;
             }
-            loreRefBoard_memIndex.set(id, { id, name: cellName, type: "pdf-indexing", chunks: [], docRef: fPath, parentTabId: tabId });
-            const work = (async () => {
-                const chunks = await loreRefBoard_pdfToChunks(fPath, id);
+            const current = loreRefBoard_startIndexing(id, { id, name: cellName, type: "pdf-indexing", chunks: [], docRef: fPath, parentTabId: tabId });
+            const work = loreRefBoard_trackWork((async () => {
+                if (!(await loreRefBoard_loadLib("pdf").catch(() => null))) {
+                    if (!current()) return;
+                    loreRefBoard_memIndex.set(id, { id, name: cellName, type: "pdf-unavailable", chunks: [], docRef: fPath, parentTabId: tabId });
+                    loreRefBoard_maybeRefreshSearch();
+                    return;
+                }
+                const stamp = await loreRefBoard_fileStamp(fPath);
+                const chunks = await loreRefBoard_runHeavy(() => loreRefBoard_pdfToChunks(fPath, id, current));
+                if (!current()) return;
                 if (chunks === "canceled") {
                     loreRefBoard_memIndex.set(id, { id, name: cellName, type: "canceled", chunks: [], docRef: fPath, parentTabId: tabId });
                     return;
                 }
-                if (!chunks) return;
-                const rec = { id, name: cellName, type: "pdf", chunks, docRef: fPath, parentTabId: tabId };
+                if (!chunks) {
+                    loreRefBoard_memIndex.set(id, { id, name: cellName, type: "pdf", chunks: [], docRef: fPath, parentTabId: tabId, stamp: null });
+                    loreRefBoard_maybeRefreshSearch();
+                    return;
+                }
+                const rec = { id, name: cellName, type: "pdf", chunks, docRef: fPath, parentTabId: tabId, stamp, v: 2 };
                 loreRefBoard_memIndex.set(id, rec);
                 loreRefBoard_saveCachedIndex(id, rec);
                 loreRefBoard_maybeRefreshSearch();
-            })();
+            })());
             if (awaitHeavy) await work;
             return;
         }
 
         const _exRF = loreRefBoard_memIndex.get(id);
         if (_exRF && _exRF.docRef !== fPath) loreRefBoard_dropCachedIndex(id);
-        if (loreRefBoard_memIndex.has(id)) return;
+        if (loreRefBoard_memIndex.has(id)) return loreRefBoard_rewarm(id, fPath, () => loreRefBoard_indexRefCell(cell, cellName, tabId));
+        loreRefBoard_fileChecks.add(id);
+        const current = loreRefBoard_startIndexing(id, { id, name: cellName, type: "indexing", chunks: [], docRef: fPath, parentTabId: tabId });
         const cached = loreRefBoard_loadCachedIndex(id);
         let _cellRefreshed = false;
         try {
             const resp = await fetch(fPath);
+            if (!current()) return;
             if (!resp.ok) {
                 console.warn(`[lore-reference-board] fetch failed for cell ${fPath}: ${resp.status}`);
+                loreRefBoard_memIndex.delete(id);
                 return;
             }
             const raw = await resp.text();
+            if (!current()) return;
             const hash = loreRefBoard_searchHash(raw);
             if (cached?.hash === hash) {
                 loreRefBoard_memIndex.set(id, cached);
@@ -390,20 +635,30 @@ async function loreRefBoard_indexRefCell(cell, cellName, tabId = null, awaitHeav
             }
         } catch (err) {
             console.warn(`[lore-reference-board] cell indexing failed for ${fPath}:`, err);
+            if (current()) loreRefBoard_memIndex.delete(id);
         }
         if (_cellRefreshed) loreRefBoard_maybeRefreshSearch();
         return;
     }
 
     if (cell.docType === "JournalEntry") {
+        const docRef = cell.docUuid ?? "";
+        const known = loreRefBoard_memIndex.get(id);
+        if (known?.docRef === docRef) return;
+        if (known) loreRefBoard_dropCachedIndex(id);
+        const current = loreRefBoard_startIndexing(id, { id, name: cellName, type: "indexing", chunks: [], docRef, parentTabId: tabId });
         try {
-            const resolved = await fromUuid(cell.docUuid ?? "");
-            if (!resolved) return;
-            const doc = resolved.documentName === "JournalEntryPage" ? resolved.parent : resolved;
-            if (!doc) return;
-            const modTime = doc._stats?.modifiedTime ?? 0;
+            const resolved = await fromUuid(docRef);
+            if (!current()) return;
+            const doc = resolved?.documentName === "JournalEntryPage" ? resolved.parent : resolved;
+            if (!doc) { loreRefBoard_memIndex.delete(id); return; }
+            const modTime = loreRefBoard_journalStamp(doc);
             const cached = loreRefBoard_loadCachedIndex(id);
-            if (cached?.lastModified === modTime) { loreRefBoard_memIndex.set(id, cached); return; }
+            if (cached?.docRef === docRef && cached?.lastModified === modTime) {
+                loreRefBoard_memIndex.set(id, cached);
+                loreRefBoard_maybeRefreshSearch();
+                return;
+            }
             const pages = (doc.pages?.contents ?? []).slice().sort((a, b) => a.sort - b.sort);
             const chunks = pages
                 .map((p, i) => {
@@ -411,11 +666,13 @@ async function loreRefBoard_indexRefCell(cell, cellName, tabId = null, awaitHeav
                     return text.trim() ? { text, location: { pageIndex: i, pageId: p.id } } : null;
                 })
                 .filter(Boolean);
-            const rec = { id, name: cellName, type: "journal", chunks, lastModified: modTime, parentTabId: tabId };
+            const rec = { id, name: cellName, type: "journal", chunks, lastModified: modTime, docRef, parentTabId: tabId };
             loreRefBoard_memIndex.set(id, rec);
             loreRefBoard_saveCachedIndex(id, rec);
+            loreRefBoard_maybeRefreshSearch();
         } catch (err) {
             console.warn("[lore-reference-board] journal cell indexing failed:", err);
+            if (current()) loreRefBoard_memIndex.delete(id);
         }
         return;
     }
@@ -425,7 +682,7 @@ async function loreRefBoard_indexRefCell(cell, cellName, tabId = null, awaitHeav
 
 function loreRefBoard_runSearch(query) {
     if (!query || query.trim().length < 2) return [];
-    const q = query.trim().toLowerCase();
+    const q = query.trim().toLowerCase().replace(/\s+/g, " ");
     const results = [];
 
     for (const [, entry] of loreRefBoard_memIndex) {
@@ -437,16 +694,18 @@ function loreRefBoard_runSearch(query) {
 
         const matches = [];
         for (const chunk of entry.chunks) {
-            const lower = chunk.text.toLowerCase();
+            let lower = loreRefBoard_searchLower.get(chunk);
+            if (lower === undefined) loreRefBoard_searchLower.set(chunk, lower = { text: chunk.text.toLowerCase(), alt: chunk.alt?.toLowerCase() });
+            const key = lower.text.includes(q) || !lower.alt ? "text" : "alt";
             let idx = 0;
             let occurrenceIdx = 0;
             while (true) {
-                const pos = lower.indexOf(q, idx);
+                const pos = lower[key].indexOf(q, idx);
                 if (pos === -1) break;
                 const start = Math.max(0, pos - 55);
-                const end = Math.min(chunk.text.length, pos + q.length + 55);
+                const end = Math.min(chunk[key].length, pos + q.length + 55);
                 matches.push({
-                    snippet: chunk.text.slice(start, end),
+                    snippet: chunk[key].slice(start, end),
                     matchStart: pos - start,
                     matchLen: q.length,
                     location: chunk.location,
@@ -461,10 +720,16 @@ function loreRefBoard_runSearch(query) {
     return results;
 }
 
+function loreRefBoard_searchPlain(text) {
+    return text.replace(/@(?:UUID|Embed)\[[^\]]*\](?:\{([^}]*)\})?/g, (_, label) => label ?? "")
+        .replace(/\S*(?:JournalEntry|JournalEntryPage|Compendium|Actor|Item|RollTable)\.[\w.-]+(?:\s+inline)?\]/g, "")
+        .replace(/@(?:UUID|Embed)\[[^\]]*$/, "");
+}
+
 function loreRefBoard_searchSnippetHtml(snippet, start, len) {
-    const pre = loreRefBoard_escapeHtml(snippet.slice(0, start));
+    const pre = loreRefBoard_escapeHtml(loreRefBoard_searchPlain(snippet.slice(0, start)));
     const hit = loreRefBoard_escapeHtml(snippet.slice(start, start + len));
-    const post = loreRefBoard_escapeHtml(snippet.slice(start + len));
+    const post = loreRefBoard_escapeHtml(loreRefBoard_searchPlain(snippet.slice(start + len)));
     return `${pre}<mark>${hit}</mark>${post}`;
 }
 
@@ -511,7 +776,7 @@ function loreRefBoard_renderSearchResults(results, query, panel) {
         const icon = loreRefBoard_searchTypeIcon(r.type);
         const collapsed = loreRefBoard_searchCollapsedIds.has(r.id);
         const chevron = `<i class="fas fa-chevron-down lr-search-chevron${collapsed ? " lr-search-chevron--up" : ""}"></i>`;
-        const hdr = `<div class="lr-search-group-label" data-group-id="${loreRefBoard_escapeHtml(r.id)}">${chevron}<i class="fas ${icon}"></i>${loreRefBoard_escapeHtml(r.name)}</div>`;
+        const hdr = `<div class="lr-search-group-label" data-group-id="${loreRefBoard_escapeHtml(r.id)}">${chevron}<i class="fas ${icon}"></i>${loreRefBoard_escapeHtml(loreRefBoard_decodeName(r.name))}</div>`;
 
         if (r.type === "url") {
             return `<div class="lr-search-group" data-group-id="${loreRefBoard_escapeHtml(r.id)}">${hdr}<div class="lr-search-group-rows"><div class="lr-search-result lr-search-na"><span class="lr-search-snippet">${game.i18n.localize("lore-reference-board.Search.NotSearchable")}</span></div></div></div>`;
@@ -527,14 +792,19 @@ function loreRefBoard_renderSearchResults(results, query, panel) {
         }
 
         const groupCollapsed = loreRefBoard_searchCollapsedIds.has(r.id);
-        const matchRows = r.matches.map((m, mi) => {
+        const shown = Math.max(loreRefBoard_searchShown.get(r.id) ?? 0, loreRefBoard_SEARCH_PAGE);
+        const left = r.matches.length - shown;
+        const moreRow = left > 0
+            ? `<div class="lr-search-more" data-group-id="${loreRefBoard_escapeHtml(r.id)}">${game.i18n.format("lore-reference-board.Search.ShowMore", { count: left })}</div>`
+            : "";
+        const matchRows = r.matches.slice(0, shown).map((m, mi) => {
             const pgLabel = m.location?.page
                 ? ` <span class="lr-search-pg">${game.i18n.format("lore-reference-board.Search.PageLabel", { page: m.location.page })}</span>`
                 : "";
             return `<div class="lr-search-result" data-ri="${ri}" data-mi="${mi}"><span class="lr-search-snippet">${loreRefBoard_searchSnippetHtml(m.snippet, m.matchStart, m.matchLen)}${pgLabel}</span></div>`;
         }).join("");
 
-        return `<div class="lr-search-group${groupCollapsed ? " lr-search-group--collapsed" : ""}" data-group-id="${loreRefBoard_escapeHtml(r.id)}">${hdr}<div class="lr-search-group-rows">${matchRows}</div></div>`;
+        return `<div class="lr-search-group${groupCollapsed ? " lr-search-group--collapsed" : ""}" data-group-id="${loreRefBoard_escapeHtml(r.id)}">${hdr}<div class="lr-search-group-rows">${matchRows}${moreRow}</div></div>`;
     }).join("");
 }
 
@@ -570,6 +840,7 @@ function loreRefBoard_pollForEl(root, selector, callback, maxTries = 25, interva
 }
 
 async function loreRefBoard_goToSearchResult(result, matchIdx, app) {
+    app._places = null;
     const [kind, entityId] = result.id.split("::");
     const match = result.matches[matchIdx] ?? result.matches[0];
 
@@ -598,13 +869,13 @@ async function loreRefBoard_goToSearchResult(result, matchIdx, app) {
             loreRefBoard_pollForEl(document, `#lrt-doc-psel-${entityId}`, sel => {
                 sel.value = String(match.location.pageIndex);
                 sel.dispatchEvent(new Event("change"));
-                setTimeout(() => loreRefBoard_highlightInElement(document.getElementById("lr-doc-pane"), match), 500);
+                setTimeout(() => loreRefBoard_highlightInElement(loreRefBoard_byId("lr-doc-pane"), match), 500);
             });
         } else {
             // docx/txt/md render asynchronously so retry until content exists
             let hlTries = 0;
             const attempt = () => {
-                const el = document.getElementById("lr-doc-pane");
+                const el = loreRefBoard_byId("lr-doc-pane");
                 if (el && loreRefBoard_highlightInElement(el, match)) return;
                 if (++hlTries < 15) setTimeout(attempt, 300);
             };
@@ -686,7 +957,7 @@ function loreRefBoard_highlightInElement(el, match) {
 }
 
 function loreRefBoard_highlightRefCell(cellId, match) {
-    const cell = document.querySelector(`[data-cell-id="${cellId}"]`);
+    const cell = loreRefBoard_find(`[data-cell-id="${cellId}"]`);
     if (!cell) return;
     cell.scrollIntoView({ behavior: "smooth", block: "center" });
     cell.classList.add("lr-search-cell-hl");
@@ -746,36 +1017,39 @@ function loreRefBoard_highlightRefCell(cellId, match) {
     setTimeout(doHighlight, 400);
 }
 
+let loreRefBoard_searchResults = [];
+
 function loreRefBoard_getSearchPanelState() {
+    const state = { open: false, query: "", panelWidthPct: 0.28 };
     try {
         const raw = localStorage.getItem(loreRefBoard_searchWorldKey(loreRefBoard_SEARCH_STATE_PFX));
-        return Object.assign({ open: false, query: "", panelWidthPct: 0.28, results: [] }, raw ? JSON.parse(raw) : {});
-    } catch { return { open: false, query: "", panelWidthPct: 0.28, results: [] }; }
+        Object.assign(state, raw ? JSON.parse(raw) : {});
+    } catch {}
+    return Object.assign(state, { results: loreRefBoard_searchResults });
 }
 
 function loreRefBoard_patchSearchPanelState(patch) {
+    if ("results" in patch) loreRefBoard_searchResults = patch.results ?? [];
     try {
-        const cur = loreRefBoard_getSearchPanelState();
+        const { results, ...kept } = Object.assign(loreRefBoard_getSearchPanelState(), patch);
         localStorage.setItem(
             loreRefBoard_searchWorldKey(loreRefBoard_SEARCH_STATE_PFX),
-            JSON.stringify(Object.assign(cur, patch))
+            JSON.stringify(kept)
         );
     } catch {}
 }
 
 function loreRefBoard_setupSearchPanel(app, root) {
+    if (!app._loreRefBoard_filesChecked) {
+        app._loreRefBoard_filesChecked = true;
+        loreRefBoard_fileChecks.clear();
+    }
     const panel = root.querySelector("#lr-search-panel");
     const divider = root.querySelector("#lr-search-divider");
     const input = root.querySelector("#lr-search-input");
     const toggleBtn = root.querySelector("#lr-search-toggle");
     const closeBtn = root.querySelector("#lr-search-close");
     if (!panel || !divider || !input) return;
-
-    if (loreRefBoard_searchDragCleanup && !loreRefBoard_searchIsDragging) {
-        loreRefBoard_searchDragCleanup();
-        loreRefBoard_searchDragCleanup = null;
-    }
-    if (app._searchResizeObs) { app._searchResizeObs.disconnect(); app._searchResizeObs = null; }
 
     const state = loreRefBoard_getSearchPanelState();
 
@@ -811,13 +1085,15 @@ function loreRefBoard_setupSearchPanel(app, root) {
         const q = state.query;
         if (q.trim().length >= 2) {
             const fresh = loreRefBoard_runSearch(q);
+            const picked = (fresh.length ? fresh : state.results ?? [])[state.activeRi ?? -1];
+            if (picked && (state.activeMi ?? 0) >= loreRefBoard_SEARCH_PAGE) loreRefBoard_searchShown.set(picked.id, state.activeMi + 1);
             if (fresh.length) {
                 loreRefBoard_renderSearchResults(fresh, q, panel);
             } else if (state.results?.length) {
                 loreRefBoard_renderSearchResults(state.results, q, panel);
             }
             if (state.resultsScrollTop || state.activeRi != null) {
-                requestAnimationFrame(() => {
+                loreRefBoard_viewOf(panel).requestAnimationFrame(() => {
                     const resultsEl = panel.querySelector("#lr-search-results");
                     if (!resultsEl) return;
                     if (state.resultsScrollTop) resultsEl.scrollTop = state.resultsScrollTop;
@@ -829,12 +1105,18 @@ function loreRefBoard_setupSearchPanel(app, root) {
         }
     }
 
+    const resultsList = panel.querySelector("#lr-search-results");
+    resultsList?.addEventListener("scroll", () => {
+        if (resultsList.isConnected) loreRefBoard_patchSearchPanelState({ resultsScrollTop: resultsList.scrollTop });
+    }, { passive: true });
+
     toggleBtn?.addEventListener("click", () => {
         root.classList.contains("lr-search-open") ? closePanel() : openPanel();
     });
 
     closeBtn?.addEventListener("click", () => {
         loreRefBoard_searchCollapsedIds.clear();
+        loreRefBoard_searchShown.clear();
         loreRefBoard_patchSearchPanelState({ query: "", results: [] });
         input.value = "";
         const resultsEl = panel.querySelector("#lr-search-results");
@@ -847,6 +1129,7 @@ function loreRefBoard_setupSearchPanel(app, root) {
     input.addEventListener("input", () => {
         const q = input.value;
         loreRefBoard_searchCollapsedIds.clear();
+        loreRefBoard_searchShown.clear();
         loreRefBoard_patchSearchPanelState({ query: q });
         clearTimeout(loreRefBoard_searchDebounceTimer);
         loreRefBoard_searchDebounceTimer = setTimeout(() => {
@@ -870,6 +1153,17 @@ function loreRefBoard_setupSearchPanel(app, root) {
         const resultsEl = panel.querySelector("#lr-search-results");
         loreRefBoard_patchSearchPanelState({ resultsScrollTop: resultsEl?.scrollTop ?? 0, activeRi: ri, activeMi: mi });
         await loreRefBoard_goToSearchResult(results[ri], mi, app);
+    });
+
+    panel.addEventListener("click", e => {
+        const more = e.target.closest(".lr-search-more[data-group-id]");
+        if (!more) return;
+        const id = more.dataset.groupId;
+        loreRefBoard_searchShown.set(id, Math.max(loreRefBoard_searchShown.get(id) ?? 0, loreRefBoard_SEARCH_PAGE) + loreRefBoard_SEARCH_PAGE);
+        const resultsEl = panel.querySelector("#lr-search-results");
+        const top = resultsEl?.scrollTop ?? 0;
+        loreRefBoard_renderSearchResults(loreRefBoard_runSearch(input.value), input.value, panel);
+        if (resultsEl) resultsEl.scrollTop = top;
     });
 
     // Group collapse toggle
@@ -904,6 +1198,7 @@ function loreRefBoard_setupSearchPanel(app, root) {
     });
 
     let dragStartX = 0, dragStartW = 0;
+    const page = root.ownerDocument;
 
     const onDragMove = e => {
         if (!loreRefBoard_searchIsDragging) return;
@@ -912,12 +1207,16 @@ function loreRefBoard_setupSearchPanel(app, root) {
         panel.style.width = `${Math.max(loreRefBoard_SEARCH_MIN_W, Math.min(dragStartW + delta, maxW))}px`;
     };
 
-    const onDragUp = () => {
-        if (!loreRefBoard_searchIsDragging) return;
+    const endDrag = () => {
         loreRefBoard_searchIsDragging = false;
         root.querySelectorAll("iframe").forEach(f => { f.style.pointerEvents = ""; });
-        document.body.style.userSelect = "";
-        document.body.style.cursor = "";
+        page.body.style.userSelect = "";
+        page.body.style.cursor = "";
+    };
+
+    const onDragUp = () => {
+        if (!loreRefBoard_searchIsDragging) return;
+        endDrag();
         loreRefBoard_patchSearchPanelState({ panelWidthPct: panel.offsetWidth / root.offsetWidth });
     };
 
@@ -927,28 +1226,27 @@ function loreRefBoard_setupSearchPanel(app, root) {
         dragStartX = e.clientX;
         dragStartW = panel.offsetWidth;
         root.querySelectorAll("iframe").forEach(f => { f.style.pointerEvents = "none"; });
-        document.body.style.userSelect = "none";
-        document.body.style.cursor = "col-resize";
+        page.body.style.userSelect = "none";
+        page.body.style.cursor = "col-resize";
         e.preventDefault();
     });
 
-    if (!loreRefBoard_searchDragCleanup) {
-        document.addEventListener("mousemove", onDragMove);
-        document.addEventListener("mouseup", onDragUp);
-        loreRefBoard_searchDragCleanup = () => {
-            document.removeEventListener("mousemove", onDragMove);
-            document.removeEventListener("mouseup", onDragUp);
-        };
-    }
-
-    app._searchResizeObs = new ResizeObserver(() => {
+    page.addEventListener("mousemove", onDragMove);
+    page.addEventListener("mouseup", onDragUp);
+    const resizeObs = new (loreRefBoard_viewOf(root).ResizeObserver)(() => {
         if (!root.classList.contains("lr-search-open")) return;
         const maxW = Math.floor(root.offsetWidth * loreRefBoard_SEARCH_MAX_PCT);
         if (panel.offsetWidth > maxW) panel.style.width = `${maxW}px`;
     });
-    app._searchResizeObs.observe(root);
+    resizeObs.observe(root);
+    app.onTeardown(() => {
+        if (loreRefBoard_searchIsDragging) endDrag();
+        page.removeEventListener("mousemove", onDragMove);
+        page.removeEventListener("mouseup", onDragUp);
+        resizeObs.disconnect();
+    }, app._renderGen);
 
-    loreRefBoard_loadTabs().then(tabs => {
+    Promise.all([loreRefBoard_loadTabs(), loreRefBoard_searchCacheReady()]).then(([tabs]) => {
         const activeTab = tabs.find(t => t.id === app.activeTab) ?? null;
 
         // Remove memIndex entries for tabs/cells that no longer exist
@@ -959,7 +1257,7 @@ function loreRefBoard_setupSearchPanel(app, root) {
                 for (const c of (tab.cells ?? [])) validIds.add(`ref::${c.id}`);
             }
         }
-        for (const key of loreRefBoard_memIndex.keys()) {
+        for (const key of new Set([...loreRefBoard_memIndex.keys(), ...loreRefBoard_storedIndex.keys()])) {
             if (!validIds.has(key)) loreRefBoard_dropCachedIndex(key);
         }
 
@@ -970,39 +1268,18 @@ function loreRefBoard_setupSearchPanel(app, root) {
             );
         }
 
-        // Load all other doc tabs from cache
         for (const tab of tabs) {
             if (tab.id === activeTab?.id) continue;
             if (tab.type !== "document") continue;
             if (!tab.docType || tab.docType === "url" || tab.docType === "image") continue;
-            const cid = `doc::${tab.id}`;
-            const exEntry = loreRefBoard_memIndex.get(cid);
-            if (exEntry && exEntry.docRef !== (tab.docRef ?? null)) loreRefBoard_dropCachedIndex(cid);
-            if (loreRefBoard_memIndex.has(cid)) continue;
-            const cached = loreRefBoard_loadCachedIndex(cid);
-            if (cached?.docRef === (tab.docRef ?? null)) {
-                loreRefBoard_memIndex.set(cid, cached);
-            } else {
-                loreRefBoard_indexDocTab(tab).catch(() => {});
-            }
+            loreRefBoard_indexDocTab(tab).catch(() => {});
         }
 
         for (const tab of tabs) {
             if (tab.type !== "reference") continue;
             for (const c of (tab.cells ?? [])) {
-                const cid = `ref::${c.id}`;
-                const exEntry = loreRefBoard_memIndex.get(cid);
-                if (exEntry && c.docType === "file" && exEntry.docRef !== (c.filePath ?? null)) {
-                    loreRefBoard_dropCachedIndex(cid);
-                }
-                if (loreRefBoard_memIndex.has(cid)) continue;
-                const cached = loreRefBoard_loadCachedIndex(cid);
-                if (cached) {
-                    loreRefBoard_memIndex.set(cid, cached);
-                } else {
-                    const cellName = c.name || (c.filePath ?? "").split("/").pop() || "Cell";
-                    loreRefBoard_indexRefCell(c, cellName, tab.id).catch(() => {});
-                }
+                const cellName = c.name || (c.filePath ?? "").split("/").pop() || "Cell";
+                loreRefBoard_indexRefCell(c, cellName, tab.id).catch(() => {});
             }
         }
 

@@ -40,6 +40,7 @@ A full-view image viewer (mostly for maps of any kind, but can be any image you 
 - Given a title, description, color, and icon (from a default selectable icon set)
 - Linked to any journal entry in your world or compendiums
 - A pin gallery with image folders imported from your data directory so you can see all your references quickly
+- Given its own switchboard of macros, roll tables, playlists and scenes (right-click the pin, see Switchboard below)
 
 Clicking a pin opens a preview dialog to help you describe things. If a journal is linked, it renders the journal content on this screen with multi-page navigation. The preview window also allows you to add additional Journals/lore to the image, copy the image location to clipboard, create the image as a token, and create it as a scene.
 
@@ -110,10 +111,11 @@ A freeform relationship map for tracking factions, NPCs, and how they all feel a
 
 - Add factions with the Add Faction (plus) button. Each gets a name, a color, and a party standing rating
 - Drag a faction to reposition it, or hover over the circle to see a double arrow symbol and drag it from the corner arrows handle to resize it
-- Adjust a faction's rating with the +/- buttons, or type directly into the rating box. You can enter a plain number, or use `+N` / `-N` to adjust the current value, or `=N` to set it exactly
+- The plate at the bottom of each faction shows its standing tier and rating, and a bar on the rim grows to the right for a positive standing and to the left for a negative one
+- Hover a faction and adjust its rating with the - and + buttons beside the plate, or click the number and type. You can enter a plain number, or use `+N` / `-N` to adjust the current value, or `=N` to set it exactly
 - Drag any Actor, Item, Journal Entry, or other Foundry document onto a faction circle to link it as a member. Linked entities show as small portrait tokens you can click to open their sheet; an overflow button appears if there are too many to fit within the circle
 - Use Add Relationship (link icon) to enter link mode, then click two factions to draw a relationship line between them and choose its type
-- Click an existing relationship line to change its type or delete it
+- Each relationship line has a label with its type's name. Click a line or its label to change its type or delete it
 - Relationship Types (palette icon) lets you add, edit, or remove the line styles and colors used for relationships. The module has a default set (Allies, Rivals, Trade Partners, Vassal/Liege, Blood Feud, Truce/Ceasefire, Mentor & Student, Spy Network) but you can add, modify, or delete any that you wish.
 - Standing Tiers (sliders icon) lets you configure the rating ranges and labels used to describe a faction's standing. Initially built to be against players, but you can modify it to whatever makes sense for your campaign.
 - Party Standing (handshake icon) opens a side panel listing every faction on all faction tabs with its current standing label
@@ -138,6 +140,22 @@ The same Threads list is also available per-pin from the pin gallery, as a toggl
 <p align="center">
   <img src="assets/screenshots/ThreadsInGallery.png" alt="image" width="520">
 </p>
+
+---
+
+## Switchboard
+
+A switchboard is a row of buttons for your macros, roll tables, playlists, sounds and scenes, kept on the map, pin or image they belong to. Click one mid-game to run the macro, roll on the table, start or stop the music, or go to the scene, without hunting through the sidebar.
+
+- **Maps** - every image tab has a bolt in the map's bottom left corner. Click it to unfold the tab's switchboard, or right-click the tab itself.
+- **Pins** - right-click a pin for its switchboard, along with Open gallery, Edit pin and Remove pin. Pins with buttons show a small count, and the bolt next to Add subfolder in the Pin Gallery opens the same buttons.
+- **Images** - right-click an image in a pin's gallery, or open it to see its Switchboard row. An image can also have an actor linked, which its macros can use. Create Token links the actor it makes.
+- **Adding buttons** - drag one in from the sidebar, the hotbar or a compendium, or click `+` to search your world and your compendiums. New macro makes a macro and adds it in one go.
+- **Compendiums** - a button can link something in a compendium without importing it first. Macros and most roll tables run straight from the compendium. A scene, playlist or sound gets a world copy on the first click, after asking.
+- **Arranging buttons** - drag a button to reorder it, or onto another switchboard to copy it there. Right-click a button for Edit button, Edit macro and Remove button.
+- **Ask first** - any button can ask before it runs. Scenes ask by default, so you can pick View, Pull to Scene or Activate.
+
+A macro run from a switchboard knows where it was clicked. `scope.switchboard` has the map, pin, image and linked actor, so one macro can work for every pin you put it on. The wiki has the details and an example.
 
 ---
 
@@ -242,7 +260,7 @@ All board data is stored in **world-scoped game settings**, not scene flags. Thi
 - Data is not lost when switching active scenes
 - All GMs in the same world share the same board data
 
-You can export and import the full board state (tabs, pins and their layers, cell links, faction data, and scene image snapshots) from the module settings panel. This is useful for backups or moving a board between worlds. Links are stored by UUID and file path; scene-backed tabs also store a snapshot of the scene's images plus a link. The import link check (see above) repairs what it can, and anything else imports as a labeled broken-link state that can be relinked in place later. Boards from before pin layers existed are upgraded on load and on import so no pins are lost.
+You can export and import the full board state (tabs, pins and their layers, cell links, faction data, switchboards, and scene image snapshots) from the module settings panel. This is useful for backups or moving a board between worlds. Links are stored by UUID and file path; scene-backed tabs also store a snapshot of the scene's images plus a link. The import link check (see above) repairs what it can, and anything else imports as a labeled broken-link state that can be relinked in place later. Boards from before pin layers existed are upgraded on load and on import so no pins are lost.
 
 The board also remembers its window size and position between sessions. Each user stores their own position independently. If the window ever ends up off-screen or at an unusable size, there is a **Reset Window Position** button in the module settings panel that closes the board and clears the saved position.
 
@@ -250,10 +268,9 @@ The board also remembers its window size and position between sessions. Each use
 
 ## Languages
 
-The module ships with translations for:
+The module is in English for now.
 
-- English
-- (Other languages to follow in later builds)
+The `lang` folder also has Español, Français, Português (Brasil), Русский, 日本語, 简体中文 and Հայերեն files. They're machine translated, so they stay switched off until a native speaker has checked them. If you can help with one, fix the file and send it through an issue or pull request.
 
 ---
 

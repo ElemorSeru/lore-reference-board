@@ -1,4 +1,5 @@
-import { loreRefBoard_renderCastCard, loreRefBoard_wireCastCardEvents } from "./cast-card.js";
+import { loreRefBoard_Dialog, loreRefBoard_isMove, loreRefBoard_openWindow } from "./compat.js";
+import { loreRefBoard_castTypingIn, loreRefBoard_loadCastGenerator, loreRefBoard_renderCastCard, loreRefBoard_resumeCastTyping, loreRefBoard_wireCastCardEvents } from "./cast-card.js";
 import { LoreRefBoardPinImageViewer } from "./pin-apps.js";
 import {
     loreRefBoard_clearCastLinkForImage,
@@ -11,9 +12,10 @@ import {
     loreRefBoard_setCastDirectoryCollapsed,
     loreRefBoard_setCastLinkForImage,
 } from "./storage.js";
+import { loreRefBoard_MODULE_ICON } from "./module-init.js";
 import { loreRefBoard_escapeHtml, loreRefBoard_showImageToPlayers } from "./utils.js";
 
-var { ApplicationV2, HandlebarsApplicationMixin, DialogV2 } = foundry.applications.api;
+var { ApplicationV2, HandlebarsApplicationMixin } = foundry.applications.api;
 
 class LoreRefBoardCastDirectoryApp extends HandlebarsApplicationMixin(ApplicationV2) {
     static _instance = null;
@@ -21,10 +23,11 @@ class LoreRefBoardCastDirectoryApp extends HandlebarsApplicationMixin(Applicatio
     static open() {
         if (LoreRefBoardCastDirectoryApp._instance?.rendered) {
             LoreRefBoardCastDirectoryApp._instance.bringToFront();
+            LoreRefBoardCastDirectoryApp._instance.element?.ownerDocument?.defaultView?.focus();
             return LoreRefBoardCastDirectoryApp._instance;
         }
         LoreRefBoardCastDirectoryApp._instance = new LoreRefBoardCastDirectoryApp();
-        LoreRefBoardCastDirectoryApp._instance.render(true);
+        loreRefBoard_openWindow(LoreRefBoardCastDirectoryApp._instance);
         return LoreRefBoardCastDirectoryApp._instance;
     }
 
@@ -38,7 +41,8 @@ class LoreRefBoardCastDirectoryApp extends HandlebarsApplicationMixin(Applicatio
 
     static DEFAULT_OPTIONS = {
         id: "lore-reference-board-cast-directory",
-        window: { resizable: true, title: "lore-reference-board.Cast.DirectoryTitle" },
+        classes: ["lore-rb-window", "themed", "theme-dark"],
+        window: { resizable: true, icon: loreRefBoard_MODULE_ICON, title: "lore-reference-board.Cast.DirectoryTitle" },
         position: { width: 760, height: 560 },
     };
 
@@ -50,14 +54,6 @@ class LoreRefBoardCastDirectoryApp extends HandlebarsApplicationMixin(Applicatio
         const castMap = await loreRefBoard_loadCastDataMap();
         const linksMap = loreRefBoard_getCastLinksMap();
 
-        // link resolves group even if inactive
-        const linkByCastId = new Map();
-        for (const [pinId, bySrc] of Object.entries(linksMap)) {
-            for (const [src, link] of Object.entries(bySrc)) {
-                if (link?.castId) linkByCastId.set(link.castId, { pinId, src, active: !!link.active });
-            }
-        }
-
         const pinLabel = new Map();
         const pinTabId = new Map();
         const tabs = await loreRefBoard_loadTabs();
@@ -66,6 +62,17 @@ class LoreRefBoardCastDirectoryApp extends HandlebarsApplicationMixin(Applicatio
             for (const pin of pins) {
                 pinLabel.set(pin.id, `${tab.name} / ${pin.title || pin.gallery?.name || pin.id}`);
                 pinTabId.set(pin.id, tab.id);
+            }
+        }
+
+        // link resolves group even if inactive
+        const linkByCastId = new Map();
+        for (const [pinId, bySrc] of Object.entries(linksMap)) {
+            for (const [src, link] of Object.entries(bySrc ?? {})) {
+                if (!link?.castId) continue;
+                const known = linkByCastId.get(link.castId);
+                if (known && (pinLabel.has(known.pinId) || !pinLabel.has(pinId))) continue;
+                linkByCastId.set(link.castId, { pinId, src, active: !!link.active });
             }
         }
 
@@ -105,12 +112,13 @@ class LoreRefBoardCastDirectoryApp extends HandlebarsApplicationMixin(Applicatio
 
         if (this._selectedCastId && !castMap[this._selectedCastId]) this._selectedCastId = null;
         const selectedEntry = this._selectedCastId ? castMap[this._selectedCastId] : null;
+        if (selectedEntry) await loreRefBoard_loadCastGenerator();
         const selected = selectedEntry
             ? {
                 castId: this._selectedCastId,
                 name: selectedEntry.name || "",
                 role: selectedEntry.role || "",
-                cardHtml: loreRefBoard_renderCastCard(selectedEntry, { showBack: this._expandedShowBack }),
+                cardHtml: loreRefBoard_renderCastCard(selectedEntry, { showBack: this._expandedShowBack, castId: this._selectedCastId }),
             }
             : null;
 
@@ -123,7 +131,18 @@ class LoreRefBoardCastDirectoryApp extends HandlebarsApplicationMixin(Applicatio
         };
     }
 
+    _onDetach(from, to) {
+        super._onDetach?.(from, to);
+        this.render();
+    }
+
+    _onAttach(from, to) {
+        super._onAttach?.(from, to);
+        this.render();
+    }
+
     async _onRender(context, options) {
+        if (loreRefBoard_isMove(options)) return;
         const html = $(this.element);
 
         const body = html.find(".lrcd-body")[0];
@@ -184,7 +203,7 @@ class LoreRefBoardCastDirectoryApp extends HandlebarsApplicationMixin(Applicatio
             ev.stopPropagation();
             const { pinId, src, tabId } = tileData($(ev.currentTarget));
             if (!pinId || !tabId) return;
-            new LoreRefBoardPinImageViewer({ src, pinId, tabId }).render(true);
+            loreRefBoard_openWindow(new LoreRefBoardPinImageViewer({ src, pinId, tabId }));
         });
 
         html.find(".lrcd-tile-menu-item[data-act='show-players']").on("click", (ev) => {
@@ -198,17 +217,47 @@ class LoreRefBoardCastDirectoryApp extends HandlebarsApplicationMixin(Applicatio
             await this._onDeleteEntry(tileData($(ev.currentTarget)));
         });
 
-        $(document).off("click.lrcdMenu").on("click.lrcdMenu", (ev) => {
+        $(html[0].ownerDocument).off("click.lrcdMenu").on("click.lrcdMenu", (ev) => {
             if ($(ev.target).closest(".lrcd-tile-menu").length) return;
             html.find(".lrcd-tile-menu.is-open").removeClass("is-open");
         });
 
         if (this._selectedCastId) {
-            const hostEl = html.find(`.lrcd-detail-card[data-castid="${this._selectedCastId}"]`)[0];
-            loreRefBoard_wireCastCardEvents(hostEl, this._selectedCastId, {
-                onChange: () => this.render(),
+            const castId = this._selectedCastId;
+            const hostEl = html.find(`.lrcd-detail-card[data-castid="${castId}"]`)[0];
+            loreRefBoard_wireCastCardEvents(hostEl, castId, {
+                onChange: async () => { await this.render(); await this._refreshCastViews(castId, true); },
+                onEdit: (field, value) => this._showCastEdit(castId, field, value),
                 onFlip: () => { this._expandedShowBack = !this._expandedShowBack; this.render(); },
             });
+        }
+    }
+
+    _preSyncPartState(partId, newElement, priorElement, state) {
+        super._preSyncPartState(partId, newElement, priorElement, state);
+        state.castTyping = loreRefBoard_castTypingIn(priorElement);
+    }
+
+    _syncPartState(partId, newElement, priorElement, state) {
+        super._syncPartState(partId, newElement, priorElement, state);
+        loreRefBoard_resumeCastTyping(newElement, state.castTyping);
+    }
+
+    _showCastEdit(castId, field, value) {
+        if (field === "name" || field === "role") {
+            const root = this.element;
+            const tile = root?.querySelector(`.lrcd-tile[data-castid="${CSS.escape(String(castId))}"] .lrcd-tile-${field}`);
+            if (tile) tile.textContent = value;
+            const heading = this._selectedCastId === castId ? root?.querySelector(field === "name" ? ".lrcd-detail-title" : ".lrcd-detail-role") : null;
+            if (heading) heading.textContent = value;
+        }
+        return this._refreshCastViews(castId, field === "name");
+    }
+
+    async _refreshCastViews(castId, named) {
+        for (const app of foundry.applications.instances.values()) {
+            if (app === this || !app.rendered) continue;
+            if (app._castId === castId || (named && app.id === "lore-reference-board-gallery")) await app.render();
         }
     }
 
@@ -216,8 +265,9 @@ class LoreRefBoardCastDirectoryApp extends HandlebarsApplicationMixin(Applicatio
         const msgKey = active
             ? "lore-reference-board.Cast.DeleteLinkedConfirm"
             : "lore-reference-board.Cast.DeleteOrphanConfirm";
-        const confirmed = await DialogV2.confirm({
+        const confirmed = await loreRefBoard_Dialog.confirm({
             classes: ["lore-rb-dialog"],
+            position: { width: 400 },
             window: { title: game.i18n.localize("lore-reference-board.Cast.DeleteTitle") },
             content: `<p>${game.i18n.localize(msgKey)}</p>`,
             rejectClose: false,

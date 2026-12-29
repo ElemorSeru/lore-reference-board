@@ -43,7 +43,7 @@
     <div class="lr-content-row">
 
         <!-- Map canvas / Document pane / Reference pane -->
-        <div class="lr-map-viewport">
+        <div class="lr-map-viewport{{#if isFactionTab}} lr-map-viewport--faction{{/if}}">
             {{#if noTabs}}
             <div class="lrt-empty-state">
                 <p class="lrt-empty-title">{{localize 'lore-reference-board.Tab.EmptyTitle'}}</p>
@@ -82,6 +82,7 @@
                 <div id="lrt-faction-canvas-wrap">
                     <div id="lrt-faction-canvas">
                         <svg id="lrt-faction-lines" class="lrt-faction-lines-layer"></svg>
+                        <div id="lrt-faction-line-names" class="lrt-faction-line-names"></div>
                     </div>
                 </div>
                 <div class="lrt-faction-zoom-bar">

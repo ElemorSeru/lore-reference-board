@@ -46,6 +46,17 @@ This guide covers how to use every part of the Lore Reference Board. If somethin
   - [Grouping Rows into Folders](#grouping-rows-into-folders)
   - [Row Actions](#row-actions)
   - [Threads in the Pin Gallery](#threads-in-the-pin-gallery)
+- [Switchboard](#switchboard)
+  - [Where Switchboards Are](#where-switchboards-are)
+  - [Adding Buttons](#adding-buttons)
+  - [Buttons from a Compendium](#buttons-from-a-compendium)
+  - [What a Click Does](#what-a-click-does)
+  - [Going to a Scene](#going-to-a-scene)
+  - [Editing, Moving and Removing Buttons](#editing-moving-and-removing-buttons)
+  - [Macros on a Switchboard](#macros-on-a-switchboard)
+  - [Linking an Actor to an Image](#linking-an-actor-to-an-image)
+  - [When Pins, Images or Tabs Change](#when-pins-images-or-tabs-change)
+  - [Switchboard Troubleshooting](#switchboard-troubleshooting)
 - [Cast Directory](#cast-directory)
   - [Generating a Cast Card](#generating-a-cast-card)
   - [Species and Naming Style](#species-and-naming-style)
@@ -94,7 +105,7 @@ After selecting a type, a second dialog will ask for a name (and, for an Image t
 
 **Renaming or deleting a tab**
 
-Click the settings/gear button that appears on the right side of the main window. Your current active tab settings will open the tab settings dialog. From there you can rename the tab or delete it. Deleting a tab also removes all associated pins or cell data.
+Click the settings/gear button that appears on the right side of the main window. Your current active tab settings will open the tab settings dialog. From there you can rename the tab or delete it. Deleting a tab also removes all associated pins or cell data. For an image tab you can also right click the tab and choose **Tab Settings**.
 
 **Pinning a tab**
 
@@ -151,6 +162,8 @@ All of a scene's images share one fixed workspace, sized to the largest image, s
 
 The dropdown reflects the images stored in the tab's snapshot, which is a point-in-time copy. If you edit the scene in Foundry (rename a level, add a floor, change a background), the tab does not change until you Refresh it via the available button.
 
+A scene with an animated map (a `.webm` or `.mp4` background or foreground) shows as a still of its first frame. Pins work on it the same as on a picture.
+
 ---
 
 ### Refreshing, Reconnecting, and Recreating Scenes
@@ -198,7 +211,7 @@ Pins on an image tab live on **layers**. Every image tab has at least one layer 
 - **Add** a layer
 - **Rename** a layer and change its **color**
 - **Reorder** layers up or down in the list
-- **Duplicate** a layer, which copies all of its pins (and their journal links) onto a new layer
+- **Duplicate** a layer, which copies all of its pins onto a new layer, with their journal links, switchboards, linked actors, and Cast cards (a copied image shares its Cast card with the image it was copied from)
 - **Delete** a layer, which also deletes the pins on it (a tab always keeps at least one layer, so the last one cannot be deleted)
 
 Deleting a layer asks for confirmation and tells you how many pins and gallery images it will remove. If other GMs are connected, the confirmation notes their presence and they get a heads-up notification when a layer is deleted.
@@ -217,7 +230,9 @@ A dialog will open immediately so you can fill in the pin details. Once you save
 
 To disable placement mode, click the toggle button again (this is also required to open pin galleries by clicking a pin).
 
-You can move an existing pin by toggling the pin button on, then left-clicking and dragging the icon to a new position.
+Right clicking a pin works with placement on or off. It opens the pin's menu, with its switchboard (see Switchboard), **Open gallery**, **Edit pin** and **Remove pin**.
+
+You can move an existing pin by toggling the pin button on, then left clicking and dragging the icon to a new position.
 
 ---
 
@@ -261,21 +276,25 @@ Each pin can have its own image gallery organized into folders. This is useful f
 
 **Opening the gallery**
 
-When pin placement is toggled off, left-click any pin to open the Pin Gallery window for that pin.
+When pin placement is toggled off, left click any pin to open the Pin Gallery window for that pin. You can also right click a pin and choose **Open gallery**, with placement on or off.
 
 **Adding a folder**
 
-Click "Add Folder" in the gallery window (to the right of the Save Name button). You will be asked for a folder name, then prompted to select a folder from your Foundry data directory (optional). All image files found in that folder are imported automatically.
+Click **Add subfolder** (the folder with a plus) in the gallery window, to the right of the Save Name button. You will be asked for a folder name, then prompted to select a folder from your Foundry data directory (optional). All image files found in that folder are imported automatically.
 
 You can also add individual images to a folder using the `+` button next to the folder name, or import all images from the folder path using the folder button next to the `+`.
 
 **Removing an image**
 
-Right-click any thumbnail in the gallery to remove it from the folder. The file itself is not deleted from your data directory.
+Right-click a thumbnail and choose **Remove Image** to take it out of the folder. The file itself is not deleted from your data directory. The image's journal link, Cast link, switchboard and linked actor go with it, unless another folder in the same gallery still has that image. If you add the image again later, it starts with none of them.
+
+To remove a whole folder, click its **Rename folder** button (the pencil) and choose **Delete Folder**. Each of its images goes the same way. Removing an image never deletes its Cast card, which stays in the Cast Directory (see The Cast Directory Window).
 
 **Clicking an image**
 
-Left-clicking a thumbnail opens a larger preview of the image in a dialog. From there you have options to add specific lore for that image, copy the file path to clipboard, create a new scene using the image, or create the image as a Foundry token. If the Encounter Forge module is active, creating a token will first ask whether to create a blank actor or generate a full NPC with stats. The generator opens pre-loaded with this image as the portrait and token art.
+Left clicking a thumbnail opens a larger preview of the image in a dialog. From there you have options to add specific lore for that image, copy the file path to clipboard, create a new scene using the image, or create the image as a Foundry token. If the Encounter Forge module is active, creating a token will first ask whether to create a blank actor or generate a full NPC with stats. The generator opens pre-loaded with this image as the portrait and token art. Either way, the new actor is linked to the image (see Linking an Actor to an Image).
+
+Right clicking a thumbnail opens the image's menu instead, with its switchboard, **Open image**, **Create Token** and **Remove Image**.
 
 **Missing folders and journals**
 
@@ -316,6 +335,10 @@ If a linked journal can no longer be found (deleted, or imported from another wo
 
 **Note on DOCX files:** The module converts DOCX files into HTML. Complex formatting like tables, multi-column layouts, and certain styles may not convert perfectly. Simple documents with headings and paragraphs work well.
 
+**Note on Markdown, DOCX and HTML files:** Markdown and DOCX files show their text, formatting, links and pictures. Anything in the file that could run code is left out, including scripts, embedded frames, audio and video, and links that aren't web, mail or file addresses. An HTML file opens in a sandboxed frame, so its scripts run but can't reach your game. Links that open a new window still work. A URL that points at your own Foundry server is sandboxed the same way.
+
+Links that point inside the same file scroll the tab to that spot: a Word table of contents, a cross-reference, a footnote and its back arrow, or a Markdown link to a heading like `[Chapter 3](#chapter-3)`. Markdown cells on a Reference tab do the same.
+
 ---
 
 ### PDF Viewer
@@ -347,6 +370,10 @@ Drag any journal entry from the Foundry sidebar (Journals or Compendium Journals
 
 If the journal has more than one page, a navigation bar appears at the top of the content area with previous and next buttons and a page dropdown. Pages are listed in their sorted order from the journal.
 
+A PDF page in the journal opens in Foundry's own PDF viewer, the same one the journal sheet uses. Foundry 14.361 has a bug that shows that viewer as a page of code, so on that build the board uses the browser's PDF viewer and the desktop app shows nothing. Foundry 14.369 fixed it.
+
+Secret blocks show on the board too, each with the **Reveal** or **Hide** button it has on the journal sheet. Pressing one changes the journal itself, so your players see or stop seeing that block in their own copy. It works the same in reference cells, pin dialogs, pin galleries and thread rows. A journal from a locked compendium shows its secrets without the buttons.
+
 ---
 
 ### Loading a URL
@@ -354,6 +381,8 @@ If the journal has more than one page, a navigation bar appears at the top of th
 Type or paste a full URL (starting with `http://` or `https://`) into the path input at the bottom of the drop zone and click Load. The URL is loaded into the tab via iframe.
 
 Some sites will refuse to load inside an iframe due to their own security headers. If this happens there is no workaround from within Foundry or this module.
+
+On Foundry 14 a URL that points at an HTML file stored on your own Foundry server shows an empty frame, since Foundry 14 sends those files as plain text. Load the file itself instead, with **Browse Files** or by pasting its path without the web address, and it opens as an HTML page.
 
 ---
 
@@ -415,11 +444,9 @@ For system-agnostic functionality, cells load and link to a shortcut view of the
 
 **Actor**
 
-Shows the actor's portrait (when the cell is at least 2 rows tall) alongside the actor's name and an "Open Sheet" button that opens the actor sheet directly.
+Shows the actor's portrait (when the cell is at least 2 rows tall) alongside the actor's name and an "Open" button that opens the actor sheet directly.
 
-**Item**
-
-Same layout as Actor. Shows portrait and an Open Sheet button.
+Same layout as Actor. Shows portrait and an "Open" button.
 
 **Journal Entry**
 
@@ -435,7 +462,7 @@ Shows the playlist name and playback controls.
 
 **Roll Table**
 
-Renders the full table inline showing all result rows with their range values. Results that have already been drawn appear crossed out. A "Roll" button in the header draws from the table and refreshes the display. An icon-only Open button also appears so you can open the full table sheet.
+Renders the full table inline showing all result rows with their range values. Results that have already been drawn appear crossed out. A link in a result shows the name of what it links to and opens it when clicked, and a dice roll in a result rolls into chat when clicked. A "Roll" button in the header draws from the table and refreshes the display. An icon-only Open button also appears so you can open the full table sheet.
 
 **Scene**
 
@@ -507,21 +534,35 @@ Click the settings (gear) button on a faction circle to open its settings dialog
 - **Name** - the label shown on the circle
 - **Color** - the circle's color, picked from a color picker
 
+The name runs along the inside of the top of the ring. A long name gets smaller letters, and one that still doesn't fit is cut short, with the whole name shown when you hover the faction. A faction too small for that shows its name flat across its middle.
+
 You can also delete the faction from this dialog. Deleting a faction also removes any relationships connected to it and cannot be undone.
 
 ---
 
 ### Tracking Standing
 
-Each faction circle has a rating box with `-` and `+` buttons for nudging its standing rating up or down by 1.
+Each faction has a plate on the bottom of its ring with its standing tier and its rating. Hover the faction and `-` and `+` buttons appear at either end of the plate, for nudging the rating up or down by 1.
 
-You can also type directly into the rating box:
+You can also click the number and type:
 
 - A plain number (e.g. `15`) sets the rating to that value
 - `+N` or `-N` (e.g. `+10`, `-5`) adds or subtracts from the current rating
 - `=N` (e.g. `=-20`) sets the rating exactly, useful if you want to type a negative number that would otherwise be read as an adjustment
 
-The rating is used to determine which [Standing Tier](#standing-tiers) the faction currently falls into.
+Press Enter or click elsewhere to keep what you typed, or Escape to leave it.
+
+The rating is used to determine which [Standing Tier](#standing-tiers) the faction currently falls into. The tier's name is on the plate, in the tier's color.
+
+**The bar on the rim**
+
+A bar inside the bottom of the ring shows the same standing at a glance. A positive rating grows it out from the plate to the right, a negative one to the left. A rating of 0 shows no bar.
+
+Each side of the bar is divided by your standing tiers, with a tick where one tier ends and the next begins. A tier takes as much of the bar as its range of ratings, so the tier that holds 0 (Neutral by default) is the first stretch on both sides. The last tier on each side has no upper limit, so it gets the length of the widest tier on that side, and the bar is full once a rating reaches the end of it. With the default tiers that's 61 and -61.
+
+The tier that holds 0 is gray. Tiers below it shade toward red and tiers above it toward green.
+
+A small faction's plate shows only the number, in the tier's color, and the very smallest have no bar.
 
 ---
 
@@ -529,10 +570,11 @@ The rating is used to determine which [Standing Tier](#standing-tiers) the facti
 
 Drag any Actor, Item, Journal Entry, or other supported Foundry document from a sidebar or compendium and drop it onto a faction circle to link it as a member of that faction.
 
-- Linked entities appear as small portrait tokens inside the circle
-- Click a token to open that document's sheet
-- Click the small remove (trashcan) button on a token to unlink it from the faction (the document itself is not deleted)
-- If there are more entities than fit in the circle, an overflow button appears. Click it to see the full list and open any of them
+- Linked entities appear as round portraits inside the circle
+- Click a portrait to open that document's sheet
+- Hover a portrait and click the small x on it to unlink it from the faction (the document itself is not deleted)
+- If there are more entities than fit in the circle, the last place shows a count such as +5. Click it to open the faction's **Linked Entities** window, which lists every one with **Open** and **Remove** buttons
+- A faction too small for a row of portraits keeps one place on its ring, which shows its one member or the count
 - If a member's document no longer exists (deleted, or imported from another world), its token appears dimmed with a red outline. Clicking it offers to remove it from the faction
 
 ---
@@ -545,11 +587,17 @@ Click **Add Relationship** (link chain) in the toolbar to enter relationship mod
 2. Click a second, different faction to connect to
 3. A dialog opens asking you to pick the relationship type; choose one and confirm
 
-A line is drawn between the two factions, styled and colored according to the relationship type you picked. Click the button again to exit relationship mode.
+A line is drawn between the two factions, styled and colored according to the relationship type you picked, with the type's name on it. Click the button again to exit relationship mode.
+
+While relationship mode is toggled on, a click anywhere on a faction selects it, including on its portraits.
 
 **Editing or deleting a relationship**
 
-Click an existing relationship line to reopen the relationship dialog. From there you can change its type or delete the relationship entirely.
+Click an existing relationship line, or its label, to reopen the relationship dialog. From there you can change its type or delete the relationship entirely.
+
+**Seeing what a faction is tied to**
+
+Hover a faction and its lines and the factions on them stay lit while everything else dims. Hovering a line or its label does the same for that one relationship.
 
 Relationship lines currently connect exactly two factions each. There is no support yet for a single line representing a relationship between more than two factions.
 
@@ -566,6 +614,8 @@ Click the **Relationship Types** button (palette icon) to manage the list of rel
 You can add new types, edit existing ones, or remove types you don't need. The module has a default set included: Allies, Rivals, Trade Partners, Vassal/Liege, Blood Feud, Truce/Ceasefire, Mentor & Student, and Spy Network. You can add, modify, or remove any as you'd like.
 
 If no relationship types exist, you will be prompted to add one before you can create a relationship.
+
+**Show labels on lines**, at the top of the same window, decides whether every line shows its label. Turn it off for a cleaner board, and a line's label then appears only while you hover that line. The choice only affects you and is kept between sessions.
 
 ---
 
@@ -591,7 +641,7 @@ You can add or remove tiers and edit the labels and ranges. Ranges must be conti
 
 Click **Party Standing** (handshake icon) to open a side panel listing every faction on all faction tabs along with its current standing tier label (based on its rating and the configured [Standing Tiers](#standing-tiers)).
 
-- Double-click a tab's name listed above the factions of that tab within this side panel to collapse or expand its details
+- Double click a tab's name listed above the factions of that tab within this side panel to collapse or expand its details
 - Use **Collapse All** / **Expand All** in the panel header to manage everything at once
 - Click the X in the panel header to close it
 
@@ -664,6 +714,197 @@ Every pin's gallery window also has its own Threads (Threads and Trackers) list,
 
 ---
 
+## Switchboard
+
+A switchboard is a set of buttons kept with the map, pin, or image they're about. Each button runs a macro, rolls on a roll table, plays a playlist or a single sound, or takes you to a scene. The macro for a trap goes on the pin for the trapped hall, the tavern music on the tavern's pin, and the random encounter table on the map. During the game you click the button where you already are instead of hunting through the sidebar.
+
+Every image tab, every pin and every image in a pin's gallery has its own switchboard. Switchboards are saved with the board, so every GM in the world sees the same buttons, and a change one GM makes shows up for the others immediately.
+
+---
+
+### Where Switchboards Are
+
+**On a map.** The bottom left corner of every image tab's map has a bolt, with a count when the tab has buttons. Click the bolt to unfold the switchboard into a row of buttons, and click the arrow at its left end to fold it again. Whether it's folded is remembered for each tab, and only for you.
+
+You can also right click an image tab in the tab bar. The menu that opens has the tab's switchboard and **Tab Settings**. Right clicking a tab does nothing while reorder mode is on.
+
+**On a pin.** Rightc lick a pin, with pin placement on or off. The menu lists the pin's buttons, then **Add a button**, **Open gallery**, **Edit pin** and **Remove pin**. A pin with buttons shows a small count on the map.
+
+In that pin's Pin Gallery, the bolt to the right of **Add subfolder** opens the same buttons in a small panel. Click the bolt again, or anywhere outside the panel, to close it.
+
+**On an image.** Right click a thumbnail in a Pin Gallery. The menu lists the image's buttons, then **Add a button**, **Open image**, **Create Token** and **Remove Image**. A thumbnail with buttons shows a bolt and a count in its corner. When you open an image, its buttons are in the **Switchboard** row under the image's details.
+
+An image's switchboard belongs to its pin. The same file in two folders of one gallery shares one switchboard, and the same file in another pin's gallery has its own.
+
+The menus work from the keyboard too. The arrow keys move between rows, Enter clicks the row and Escape closes the menu.
+
+---
+
+### Adding Buttons
+
+A switchboard takes macros, roll tables, playlists, single sounds from a playlist, and scenes. There are two ways to add one:
+
+- **Drag it in.** Drag it from its sidebar tab or an open compendium, or a macro from the hotbar, and drop it on a switchboard: the map's bolt or row, a pin on the map, an image tab in the tab bar, any switchboard menu, the gallery bolt or its panel, or an open image's Switchboard row. Dropping on a folded map bolt unfolds it.
+- **Search for it.** Click **Add a button** in a menu, or the `+` at the end of a row. The search opens on **World**, with everything in the world a button can link. **Compendiums** has what's in your compendiums, with a dropdown to pick one compendium. Both have a dropdown for the type. Type to filter the list, then click a name to add it. Sounds show the name of their playlist, and anything already on this switchboard is marked Added. Each type's heading stays at the top of the list while you scroll through it and shows how many there are. Compendiums shows the first 100 of each type, so search to narrow a long list.
+
+Click the eye at the end of a row to look at an entry before adding it: a macro's code, a roll table's results, a playlist's sounds or a scene's thumbnail. Nothing runs and nothing is added to the world. **Back** returns to the list and **Add button** adds the entry. A playlist's preview lists its sounds, and clicking one adds that sound.
+
+A world macro, roll table, playlist or scene that was imported from a compendium has one more choice in its preview, **Link the original in ... instead**. Tick it to link the compendium entry and leave your world copy out of it.
+
+**New macro** is at the top of the search. Click it to open Foundry's Create Macro window, named after whatever you typed in the search. Once the macro is created it goes on the switchboard and its editor opens. It starts with a line that reads the switchboard's details for you (see Macros on a Switchboard).
+
+Each thing can only be on a switchboard once. Adding it again tells you it's already there.
+
+---
+
+### Buttons from a Compendium
+
+A button can link an entry in a compendium directly, so a module's macros, tables, music and maps don't have to be imported before you use them. The button keeps that link, and its tooltip and **Edit button** name the compendium.
+
+What a click does depends on what Foundry can do with something that's still in a compendium:
+
+| Linked to | What happens |
+|---|---|
+| Macro | Runs from the compendium. Nothing is added to your world. |
+| Roll table whose results can repeat | Rolls from the compendium. Nothing is added to your world. |
+| Roll table that draws without replacement, or has no formula | Needs a world copy, which keeps track of what's been drawn. |
+| Playlist or sound | Needs a world copy, since Foundry only plays playlists that are in the world. A sound copies its whole playlist. |
+| Scene | Needs a world copy, since a scene has to be in the world to view or activate it. |
+
+**World copies.** The first click on a button that needs one asks before making it. If the button also has Ask first on, it's the same question, and for a scene it's the usual View, Pull to Scene and Activate. The copy shows up in the sidebar like anything else you import, and the button uses it from then on. A copied scene's tokens only work if their actors are in the world too.
+
+- The button keeps its compendium link. Deleting the world copy doesn't break the button, and the next click offers a fresh copy.
+- Something you imported yourself is never used as the copy or changed, even when it came from the same entry.
+- Buttons that link the same entry share one copy, and so do sounds from the same playlist.
+- If a sound was deleted from the copy, its button offers to copy the playlist again. The old copy stays in your playlists.
+- Removing a button doesn't delete its copy.
+
+**When a compendium isn't available.** If its module is turned off or the compendium is deleted, a button that already has a world copy keeps working from the copy. It gets a dashed outline, and the first click says the compendium isn't available. A button with no copy shows as missing until the compendium is back.
+
+---
+
+### What a Click Does
+
+Each button shows the image of what it's linked to, or an icon for its type. Hover a button for its name and what a click does. A button linked to a compendium does the same, with one extra step the first time for some kinds (see Buttons from a Compendium).
+
+| Button | What a click does |
+|---|---|
+| Macro | Runs the macro. The button shows a spinner until the macro finishes. |
+| Roll table | Rolls on the table, and the result goes to chat like a roll from the sidebar. |
+| Playlist | Plays the whole playlist, or stops it if it's playing. |
+| Sound | Plays that one sound in its playlist, or stops it if it's playing. |
+| Scene | Asks where to go (see Going to a Scene). |
+
+A button glows briefly when it's done, and flashes red with an error message if it failed. A playing playlist or sound and the active scene are marked on their buttons, so you can see at a glance what's on. Clicking a button again while it's still asking or running does nothing, so a double click doesn't run a macro twice.
+
+**Ask first.** Any button can ask before it runs, with a Run, Roll, Play or Stop button and Cancel. Turn it on or off in **Edit button**. Scene buttons start with it on, and for a scene the question is where to go. Other buttons start with it off.
+
+---
+
+### Going to a Scene
+
+Clicking a scene button opens **Go to {scene}?** with these choices:
+
+| Choice | What happens |
+|---|---|
+| **View** | Only you go to the scene. The players stay where they are. |
+| **Pull to Scene** | You and every player online go there. Other GMs stay where they are, and the active scene doesn't change. |
+| **Activate** | The scene becomes the active scene. Everyone online goes there, and its playlist starts if it has one. |
+
+The text above the choices says how many players are online, so you know who Pull to Scene will move. Pull to Scene is grayed out when no players are online, and Activate is grayed out when the scene is already the active scene. Hover a grayed out choice to see why.
+
+To have a scene button only view its scene, turn off **Ask first** in **Edit button**.
+
+---
+
+### Editing, Moving and Removing Buttons
+
+Right click a button, or click the three dots at the end of its row in a menu, for:
+
+- **Edit button** - change its name, what it's linked to, and Ask first
+- **Edit macro** - open the macro's editor (buttons linked to a world macro only)
+- **Remove button** - take it off this switchboard
+
+**Edit button** has these fields:
+
+| Field | What it does |
+|---|---|
+| **Name** | The name the button shows. Leave it blank to use the linked document's name, which then follows any rename. |
+| **Linked to** | What the button runs, and its compendium if it's in one. **Change** opens the same search as Add a button to pick something else, and **Preview** shows what's linked now. You can also drop a different macro, roll table, playlist, sound or scene here. A linked world macro has an **Edit macro** button here too. The new link is saved when you click **Save**. |
+| **Ask first** | Asks before it runs. For a scene, it offers View, Pull to Scene and Activate. |
+
+The dialog's **Remove** button removes the button, after asking.
+
+Removing a button always asks first, and it never deletes the macro, roll table, playlist, sound or scene itself.
+
+**Moving.** Drag a button along its row, or up and down in a menu, to change its order. Drag it onto a different switchboard to copy it there, and the original stays where it was.
+
+---
+
+### Macros on a Switchboard
+
+A macro run from a switchboard gets the details of where it was clicked in `scope.switchboard`:
+
+| Key | What it holds |
+|---|---|
+| `map` | The image tab's name |
+| `pin` | The pin's title (or its gallery name), or `null` on a map's switchboard |
+| `image` | The image's file path, or `null` unless it's an image's switchboard |
+| `name` | The image's name, which is its cast card's name if it has one and otherwise the file name without its extension. `null` unless it's an image's switchboard |
+| `actor` | The actor linked to the image, or `null` |
+
+Foundry's own `actor` in a macro is the actor of the selected token. Use `scope.switchboard.actor` for the image's actor.
+
+When the same macro runs from the hotbar or the Macros sidebar, `scope.switchboard` is undefined, so a macro meant for switchboards can check for it:
+
+```js
+const sb = scope.switchboard;
+if (!sb) return ui.notifications.warn("Run this from a switchboard.");
+if (sb.actor) sb.actor.sheet.render(true);
+ChatMessage.create({ content: `The party arrives at ${sb.pin ?? sb.map}.` });
+```
+
+Put that macro on several pins and each one posts its own pin's title. On an image's switchboard it also opens the image's actor.
+
+---
+
+### Linking an Actor to an Image
+
+An image can have one actor linked to it, which macros on that image's switchboard get as `actor`. Open the image to see it on the **Actor** line under the image's details.
+
+- **Create Token** links the actor it makes, from the image's right click menu or from the open image. With Encounter Forge, the generated NPC is the one linked.
+- To link an actor you already have, drag it from the Actors sidebar onto the **Actor** line. Dropping another actor replaces the link.
+- The unlink button at the end of the line removes the link. The actor itself isn't deleted.
+
+The actor has to be in the world, not in a compendium. If the actor is deleted, the line goes back to None.
+
+---
+
+### When Pins, Images or Tabs Change
+
+- Deleting an image tab deletes its switchboard, along with the switchboards of its pins and their images.
+- **Remove pin**, or deleting a pin from its edit dialog, deletes the pin's switchboard, its images' switchboards and their actor links.
+- Deleting a layer does the same for every pin on it.
+- Duplicating a layer copies each pin's switchboard, its images' switchboards and their actor links onto the new pins.
+- **Remove Image** deletes the image's switchboard and actor link, unless another folder in the same gallery still has that image. Deleting a folder does the same for each of its images.
+- The macros, roll tables, playlists, sounds, scenes and actors themselves are never deleted, and neither are the world copies made for compendium buttons.
+
+Switchboards and the actors linked to images are part of the board export (see Import and Export).
+
+---
+
+### Switchboard Troubleshooting
+
+**A button has a red outline, or its menu row says Missing.** What it linked to was deleted, or the board came from another world. Right click the button, choose **Edit button** and pick a replacement with **Change**, or remove the button. For a compendium button, **Edit button** says whether the compendium isn't in this world, you don't have access to it, or the entry is gone from it. After an import, the link check offers to relink buttons by name (see Import and Export).
+
+**A button has a dashed outline.** Its compendium isn't available, and the button is using the world copy made earlier. Turn the compendium's module back on, or use **Change** in **Edit button** to link the world copy itself.
+
+**A scene can't be dragged from the scene bar at the top.** On Foundry v13 and v14 that bar doesn't support dragging. Drag the scene from the Scenes sidebar or find it with the `+` search. On v12 dragging from the bar works.
+
+**Clicking a button does nothing.** It's still running, or its question is still open, maybe behind another window. Answer or close the question, or wait for the macro to finish.
+
+---
+
 ## Cast Directory
 
 Create a custom or generate a quick NPC personality generator for the moment you need a name and a hook without stopping to improvise one. Cast cards are created from pin gallery images and collected in a browsable cast directory.
@@ -698,11 +939,15 @@ Role, quote, hook, secret, and want are not tied to a single species each. They 
 
 Each field has its own dice button to reroll just that field. The **Regenerate All** button (the larger dice icon in the card header) rerolls every field at once. If a regeneration wasn't what you wanted, the **Undo** button restores the card's previous generation (just one step).
 
+The card works from the keyboard too. Tab moves through the fields and their dice buttons, and Space or Enter rolls the one that has the focus.
+
 ---
 
 ### The Cast Directory Window
 
-Open the Cast Directory from the toolbar button in the main board window, or bind the **Open Cast Directory** keybinding (unbound by default) in Configure Controls. Cards are grouped by the pin or image they're linked to, with an "Orphaned" group for any that lost their link. Click a group header to collapse or expand it. Each card tile has a kebab (three-dot) menu to preview, delete, or show the card to players.
+Open the Cast Directory from the toolbar button in the main board window, or bind the **Open Cast Directory** keybinding (unbound by default) in Configure Controls. Cards are grouped by the pin their image is on. Click a group header to collapse or expand it. Each card tile has a kebab (three-dot) menu with **Open Pin Preview**, **Show Players** (shows the card's image) and **Delete Cast Card**.
+
+A card whose image was removed from its gallery, or whose pin was deleted, keeps everything written on it. It's listed in red under the folder and image name it came from. Images copied by duplicating a layer share their cards with the originals, so each card is still listed once, under the original pin.
 
 ---
 
@@ -734,6 +979,8 @@ Click any result row to navigate to it. The board will:
 
 For PDF documents, the viewer scrolls to the correct page and highlights the matched text in the rendered text layer. For journals and HTML content, the matched section is scrolled into view and the text is highlighted inline.
 
+A matching cell on a reference tab gets a gold outline that pulses twice. With Foundry's Photosensitivity Mode or your computer's reduce motion setting on, the outline holds still instead.
+
 ---
 
 ### What Gets Indexed
@@ -753,12 +1000,14 @@ For PDF documents, the viewer scrolls to the correct page and highlights the mat
 
 PDF pages are indexed from the file directly rather than from what you have scrolled through, so the full document is searchable as soon as it is loaded.
 
+A PDF with no text in it, like a scan, has nothing to search, so it never shows in results. The same goes for a PDF that needs a password or can't be opened.
+
 Indexing runs automatically:
 - When a tab or cell is first loaded
 - When the file or document linked to a tab or cell changes
 - When a tab or cell is deleted (the entry is removed so it no longer appears in results)
 
-The search index is cached in localStorage so results are available immediately on subsequent sessions without re-reading files. The cache is invalidated automatically when file content changes.
+The search index is kept in your browser's own storage for the site (IndexedDB), so results are there right away in later sessions without re-reading files. A source is read again when its content changes. **Clear Search Cache** in the module's settings empties it for the world you're in.
 
 ---
 
@@ -800,9 +1049,13 @@ A progress dialog shows how many items have been processed, with a Cancel button
 
 The module settings panel includes Import and Export buttons for the full board state.
 
-**Export** saves a JSON file into your world folder containing all tabs, pin data (including pin layers), cell links, faction data, gallery folder paths, and any scene links with their snapshotted image lists. The export also records the display name of every linked document; the import link check uses those names to offer repairs.
+**Export** saves a JSON file into your world folder containing all tabs, pin data (including pin layers), cell links, faction data, gallery folder paths, switchboards and the actors linked to images, and any scene links with their snapshotted image lists. The export also records the display name of every linked document; the import link check uses those names to offer repairs.
+
+The journals, macros, roll tables, playlists, scenes, actors and image files a board links to aren't in the export. Another world needs its own copies of them, and the link check below helps you point each link at the right one. It doesn't look inside a macro or roll table, so anything those refer to by ID still has to be fixed by hand.
 
 **Import** reads a previously exported JSON file and merges or replaces the current board state.
+
+The file is checked first. If it isn't a board export, or it holds ids, colors, or pin icons the board doesn't write itself, the import stops with "This does not appear to be a Lore Reference Board export file." and nothing is changed.
 
 **The link check**
 
@@ -811,6 +1064,7 @@ Before anything is imported, the module resolves every document link and file pa
 - If a document with the same name and type exists in the destination world or a loaded compendium, the row shows a **Relink** button, or a dropdown when there are several candidates (world folders and compendium names are shown to tell them apart). A **Relink all exact matches** button accepts every unambiguous suggestion at once.
 - If several broken file links share a folder prefix, a **Fix file paths** section appears. Enter or browse to the new location and the dialog re-checks the affected paths as you type, reporting how many the remap repairs.
 - Scene image tabs are checked image by image, so a moved asset folder can be remapped in one step. If the tab's linked scene is not in the destination world but a scene of the same name is, the row offers to reconnect the tab to it. Either way the tab still works from its snapshot after import, and its scene can be reconnected later from the tab settings.
+- Switchboard buttons and actors linked to images are checked too. A button linked to a compendium is accepted as it is when the destination world's compendium has that entry. One that isn't found gets suggestions by name from the destination world and its compendiums, and a compendium sound is found again when its playlist is in one of them. Actors linked to images only link world actors, so their suggestions come from the destination world. Importing a board never makes world copies. A button makes its copy on the first click, as usual.
 - The summary counts update as you accept fixes, and rows strike through as they are resolved. Fixes are applied to the imported data only when you confirm the import; Cancel discards everything, including accepted fixes.
 
 Anything still broken after the link check imports anyway and shows up as a labeled broken-link state on its tab (see the Broken links notes in the sections above), so it can be relinked later.
@@ -818,6 +1072,8 @@ Anything still broken after the link check imports anyway and shows up as a labe
 > **Note:** exports made with module versions before v2.1 do not contain document names. Importing one of those files still works, but the link check can only show raw IDs for broken links and cannot offer relink suggestions. If you still have the source world, update the module there and export again. The new file records a name for every link that still resolves, and the link check uses those names to find matches.
 
 > **Note:** Boards imported from before pin layers existed are upgraded automatically. Every image tab is given a default "Layer 1" and any pins without a layer are moved onto it, so no pins are lost.
+
+> **Note:** **Replace All** keeps the board's cast cards when the file is from before v2.3, since those files don't have any. Relationship types and standing tiers stay the same way with a file from before v1.2.
 
 ---
 
@@ -828,3 +1084,5 @@ The board remembers its window size and position for each user between sessions.
 If the window ever ends up off-screen, at an unusable size, or otherwise inaccessible, use the **Reset Window Position** button in the module settings panel.
 
 Clicking it does two things: clears the saved position and size, and closes the board window if it is currently open. After that, re-open the board using the toolbar button and it will appear at its default size and position. From that point on, any new size or position you set will be saved again on close.
+
+On Foundry 14 the board can also be moved to a browser window of its own with **Detach Window** in its menu, which suits a second monitor. Dialogs, the file picker and a pin's gallery open in the window you opened them from, and notifications show in the main Foundry window. Its place in that browser window isn't saved, so the next time it opens in the main window where it was before.

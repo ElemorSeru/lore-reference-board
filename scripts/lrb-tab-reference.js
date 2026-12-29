@@ -1,8 +1,7 @@
+import { loreRefBoard_Dialog, loreRefBoard_byId } from "./compat.js";
 import { _loreRefBoard_renderRollTableHtml, loreRefBoard_enrichJournalPage, loreRefBoard_getJournalPages, loreRefBoard_wirePageNav } from "./journal-helpers.js";
 import { loreRefBoard_loadTabs, loreRefBoard_saveTabs } from "./storage.js";
-import { loreRefBoard_afterDialogRender, loreRefBoard_escapeHtml, loreRefBoard_normalizePath, loreRefBoard_pickRefFilePath, loreRefBoard_renderPdfTextLayer } from "./utils.js";
-
-const { DialogV2 } = foundry.applications.api;
+import { loreRefBoard_afterDialogRender, loreRefBoard_bindDocLinks, loreRefBoard_cleanHtml, loreRefBoard_decodeName, loreRefBoard_escapeHtml, loreRefBoard_keepPdfPlace, loreRefBoard_keepScroll, loreRefBoard_loadLib, loreRefBoard_normalizePath, loreRefBoard_openPdf, loreRefBoard_pickRefFilePath, loreRefBoard_releaseFarPdfPage, loreRefBoard_renderPdfTextLayer, loreRefBoard_trackPdfPage, loreRefBoard_viewOf } from "./utils.js";
 
 const loreRefBoard_REF_DOC_CFG = {
         Actor: { icon: "fa-user", badgeKey: "TypeBadgeActor", imgFn: d => d.prototypeToken?.texture?.src ?? d.img, buttons: ["open"] },
@@ -10,7 +9,7 @@ const loreRefBoard_REF_DOC_CFG = {
         Item: { icon: "fa-suitcase", badgeKey: "TypeBadgeItem", imgFn: d => d.img, buttons: ["open"] },
         JournalEntry: { icon: "fa-book-open", badgeKey: "TypeBadgeJournal", imgFn: d => null, buttons: ["open"] },
         Macro: { icon: "fa-code", badgeKey: "TypeBadgeMacro", imgFn: d => d.img, buttons: ["open", "execute"] },
-        Playlist: { icon: "fa-music", badgeKey: "TypeBadgePlaylist", imgFn: d => null, buttons: ["open"] },
+        Playlist: { icon: "fa-music", badgeKey: "TypeBadgePlaylist", imgFn: d => null, buttons: ["playback", "open"] },
         RollTable: { icon: "fa-table-list", badgeKey: "TypeBadgeRollTable", imgFn: d => d.img, buttons: ["open", "roll"] },
         Scene: { icon: "fa-map", badgeKey: "TypeBadgeScene", imgFn: d => d.thumb ?? d.background?.src, buttons: ["open", "activate"] },
 };
@@ -18,6 +17,7 @@ const loreRefBoard_REF_DOC_CFG = {
 const loreRefBoard_REF_ACCEPTED_TYPES = new Set(["Actor", "Cards", "Item", "JournalEntry", "JournalEntryPage", "Macro", "Playlist", "RollTable", "Scene"]);
 
 async function loreRefBoard_setupReferenceTab(app, html, tab) {
+        const gen = app._renderGen;
         const pane = html.find("#lr-ref-pane")[0];
         if (!pane) return;
 
@@ -84,7 +84,7 @@ async function loreRefBoard_setupReferenceTab(app, html, tab) {
 
             // PDF / TXT / Markdown
             if (cell.docType === "file") {
-                const fileName = (cell.filePath ?? "").split("/").pop() || "File";
+                const fileName = loreRefBoard_decodeName((cell.filePath ?? "").split("/").pop()) || "File";
                 const fType = cell.fileType ?? "txt";
                 const typeKey = `file-${fType}`;
                 const badgeLabel = fType === "pdf" ? LG("FileCellBadgePdf")
@@ -92,7 +92,7 @@ async function loreRefBoard_setupReferenceTab(app, html, tab) {
                     : fType === "img" ? LG("FileCellBadgeImg")
                     : LG("FileCellBadgeTxt");
                 return `
-                <div class="lrt-ref-cell lrt-ref-cell--inline-content" style="${gs}" data-cell-id="${cell.id}">
+                <div class="lrt-ref-cell lrt-ref-cell--inline-content lrt-ref-cell--type-${loreRefBoard_escapeHtml(typeKey)}" style="${gs}" data-cell-id="${cell.id}">
                   <div class="lrt-ref-cell-header">
                     <span class="lrt-ref-type-badge lrt-ref-badge--${loreRefBoard_escapeHtml(typeKey)}">${loreRefBoard_escapeHtml(badgeLabel)}</span>
                     <span class="lrt-ref-cell-hdr-name" title="${loreRefBoard_escapeHtml(fileName)}">${loreRefBoard_escapeHtml(fileName)}</span>
@@ -102,7 +102,7 @@ async function loreRefBoard_setupReferenceTab(app, html, tab) {
                     </button>
                   </div>
                   <div class="lrt-ref-cell-content lrt-ref-cell-content--file" data-cell-id="${cell.id}" data-file-type="${loreRefBoard_escapeHtml(fType)}">
-                    <p style="color:#555;font-style:italic;font-size:11px;padding:4px 0">${game.i18n.localize("lore-reference-board.Common.Loading")}</p>
+                    <p style="color:#a0a3ae;font-style:italic;font-size:11px;padding:4px 0">${game.i18n.localize("lore-reference-board.Common.Loading")}</p>
                   </div>
                 </div>`;
             }
@@ -143,7 +143,7 @@ async function loreRefBoard_setupReferenceTab(app, html, tab) {
                         <button type="button" class="lrt-ref-hdr-btn lrt-ref-hdr-btn--open" data-cell-id="${cell.id}" title="${L("BtnOpen")}"><i class="fas fa-external-link-alt"></i></button>`;
                 }
                 return `
-                <div class="lrt-ref-cell lrt-ref-cell--inline-content" style="${gs}" data-cell-id="${cell.id}">
+                <div class="lrt-ref-cell lrt-ref-cell--inline-content lrt-ref-cell--type-${typeKey}" style="${gs}" data-cell-id="${cell.id}">
                   <div class="lrt-ref-cell-header">
                     <span class="lrt-ref-type-badge lrt-ref-badge--${typeKey}">${loreRefBoard_escapeHtml(badge)}</span>
                     <span class="lrt-ref-cell-hdr-name" title="${loreRefBoard_escapeHtml(doc.name ?? "")}">${loreRefBoard_escapeHtml(doc.name ?? "")}</span>
@@ -153,7 +153,7 @@ async function loreRefBoard_setupReferenceTab(app, html, tab) {
                     </button>
                   </div>
                   <div class="lrt-ref-cell-content" data-cell-id="${cell.id}" data-doc-type="${typeKey}">
-                    <p style="color:#555;font-style:italic;font-size:11px;padding:4px 0">${game.i18n.localize("lore-reference-board.Common.Loading")}</p>
+                    <p style="color:#a0a3ae;font-style:italic;font-size:11px;padding:4px 0">${game.i18n.localize("lore-reference-board.Common.Loading")}</p>
                   </div>
                 </div>`;
             }
@@ -165,6 +165,7 @@ async function loreRefBoard_setupReferenceTab(app, html, tab) {
             const btnHtml = cfg.buttons.map(b => {
                 switch (b) {
                     case "open": return `<button type="button" class="lrt-ref-cell-btn lrt-ref-cell-btn--open" data-cell-id="${cell.id}"><i class="fas fa-external-link-alt"></i> ${L("BtnOpen")}</button>`;
+                    case "playback": return `<button type="button" class="lrt-ref-cell-btn lrt-ref-cell-btn--playback" data-cell-id="${cell.id}">${_loreRefBoard_playbackLabel(doc, L)}</button>`;
                     case "execute": return `<button type="button" class="lrt-ref-cell-btn lrt-ref-cell-btn--exec" data-cell-id="${cell.id}"><i class="fas fa-play"></i> ${L("BtnExecute")}</button>`;
                     case "roll": return `<button type="button" class="lrt-ref-cell-btn lrt-ref-cell-btn--roll" data-cell-id="${cell.id}"><i class="fas fa-dice-d20"></i> ${L("BtnRoll")}</button>`;
                     case "activate": return `<button type="button" class="lrt-ref-cell-btn lrt-ref-cell-btn--activate" data-cell-id="${cell.id}"><i class="fas fa-eye"></i> ${L("BtnActivateScene")}</button>`;
@@ -175,7 +176,7 @@ async function loreRefBoard_setupReferenceTab(app, html, tab) {
             }).join("");
 
             return `
-            <div class="lrt-ref-cell" style="${gs}" data-cell-id="${cell.id}">
+            <div class="lrt-ref-cell lrt-ref-cell--type-${typeKey}" style="${gs}" data-cell-id="${cell.id}">
               <div class="lrt-ref-cell-header">
                 <span class="lrt-ref-type-badge lrt-ref-badge--${typeKey}">${loreRefBoard_escapeHtml(badge)}</span>
                 <button type="button" class="lrt-ref-cell-edit-btn" data-cell-id="${cell.id}" title="${LG("EditCellTitle")}">
@@ -204,9 +205,7 @@ async function loreRefBoard_setupReferenceTab(app, html, tab) {
         pane.innerHTML = `<div class="lrt-ref-grid" id="lrt-ref-grid-${tabId}">${cellsHtml}${emptyCellsHtml}</div>`;
 
         const _refGrid = pane.querySelector(".lrt-ref-grid");
-        if (_refGrid && app._refGridScrollTop) {
-            _refGrid.scrollTop = app._refGridScrollTop;
-        }
+        loreRefBoard_keepScroll(_refGrid, app.scrollPlace("grid"));
 
         // Async: inject the inline content for Journal, RollTable, and file cells
         for (const { cell, doc } of resolved) {
@@ -216,18 +215,21 @@ async function loreRefBoard_setupReferenceTab(app, html, tab) {
                 if (!contentEl) continue;
                 const fPath = cell.filePath ?? "";
                 const fType = cell.fileType ?? "txt";
+                const place = app.scrollPlace(`cell-${cell.id}`);
                 (async () => {
                     try {
-                        const fname = loreRefBoard_escapeHtml(fPath.split("/").pop());
+                        const fname = loreRefBoard_escapeHtml(loreRefBoard_decodeName(fPath.split("/").pop()));
                         if (fType === "pdf") {
-                            if (!globalThis.pdfjsLib) {
+                            const pdfjs = await loreRefBoard_loadLib("pdf").catch(() => null);
+                            if (!pdfjs) {
                                 contentEl.innerHTML = `<p class="lrt-ref-cell-load-fail">${LG("FileCellLoadFail")}</p>`;
                             } else {
                                 try {
                                     const resp = await fetch(fPath);
                                     if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
                                     const buf = await resp.arrayBuffer();
-                                    const pdfDoc = await globalThis.pdfjsLib.getDocument({ data: buf }).promise;
+                                    const pdfDoc = await loreRefBoard_openPdf(pdfjs, buf).promise;
+                                    app.onTeardown(() => pdfDoc.destroy(), gen);
                                     const totalPages = pdfDoc.numPages;
 
                                     const p1 = await pdfDoc.getPage(1);
@@ -276,7 +278,7 @@ async function loreRefBoard_setupReferenceTab(app, html, tab) {
 
                                     const placeholders = Array.from({ length: totalPages }, (_, i) => {
                                         const n = i + 1;
-                                        return `<div class="lrb-pdf-page-ph" data-page="${n}" style="padding-bottom:${p1aspect}%"><span class="lrb-pdf-page-loading">Page ${n}</span></div>`;
+                                        return `<div class="lrb-pdf-page-ph" data-page="${n}" style="padding-bottom:${p1aspect}%"><span class="lrb-pdf-page-loading">${game.i18n.format("lore-reference-board.DocumentTab.PdfPage", { page: n })}</span></div>`;
                                     }).join("");
 
                                     contentEl.innerHTML = `
@@ -284,7 +286,7 @@ async function loreRefBoard_setupReferenceTab(app, html, tab) {
                                         <div class="lrb-pdf-sidebar lrb-pdf-sidebar--hidden" id="lrb-ref-sb-${cellPid}">${sidebarInner}</div>
                                         <div class="lrb-pdf-main">
                                           <div class="lrb-pdf-toolbar">
-                                            <button class="lrb-pdf-sb-btn" id="lrb-ref-sb-btn-${cellPid}" title="${outline ? "Table of Contents" : "Thumbnails"}">
+                                            <button class="lrb-pdf-sb-btn" id="lrb-ref-sb-btn-${cellPid}" title="${game.i18n.localize(outline ? "lore-reference-board.DocumentTab.PdfContents" : "lore-reference-board.DocumentTab.PdfThumbnails")}">
                                               <i class="fas ${outline ? "fa-list-ul" : "fa-th-large"}"></i>
                                             </button>
                                             <div class="lrb-pdf-page-nav-wrap">
@@ -305,6 +307,7 @@ async function loreRefBoard_setupReferenceTab(app, html, tab) {
 
                                     const rendered = new Set();
                                     const rendering = new Set();
+                                    const near = new Set();
 
                                     async function lrb_renderRefPdfPage(ph) {
                                         const n = parseInt(ph.dataset.page);
@@ -316,7 +319,7 @@ async function loreRefBoard_setupReferenceTab(app, html, tab) {
                                             const baseVp = page.getViewport({ scale: 1 });
                                             const scale = vw / baseVp.width;
                                             const viewport = page.getViewport({ scale });
-                                            const dpr = window.devicePixelRatio || 1;
+                                            const dpr = loreRefBoard_viewOf(scrollEl).devicePixelRatio || 1;
 
                                             const canvas = document.createElement("canvas");
                                             canvas.width = Math.round(viewport.width * dpr);
@@ -346,9 +349,10 @@ async function loreRefBoard_setupReferenceTab(app, html, tab) {
                                             ph.innerHTML = "";
                                             ph.appendChild(wrap);
                                             rendered.add(n);
+                                            loreRefBoard_releaseFarPdfPage(scrollEl, rendered, near, n, parseInt(pgInput?.value) || n);
                                             ph.dispatchEvent(new CustomEvent("lrb-pdf-page-rendered", { bubbles: true, detail: { page: n } }));
                                         } catch (err) {
-                                            console.warn("[lore-reference-board] Ref PDF page render failed:", err);
+                                            if (ph.isConnected) console.warn("[lore-reference-board] Ref PDF page render failed:", err);
                                         } finally {
                                             rendering.delete(n);
                                         }
@@ -358,26 +362,17 @@ async function loreRefBoard_setupReferenceTab(app, html, tab) {
                                         pageEls[n - 1]?.scrollIntoView({ behavior: "smooth", block: "start" });
                                     }
 
-                                    const renderObs = new IntersectionObserver(entries => {
+                                    const renderObs = new (loreRefBoard_viewOf(scrollEl).IntersectionObserver)(entries => {
                                         for (const e of entries) {
+                                            const n = parseInt(e.target.dataset.page);
+                                            if (e.isIntersecting) near.add(n);
+                                            else near.delete(n);
                                             if (e.isIntersecting) lrb_renderRefPdfPage(e.target).catch(() => {});
                                         }
                                     }, { root: scrollEl, rootMargin: "300px 0px" });
                                     pageEls.forEach(el => renderObs.observe(el));
 
-                                    const pageObs = new IntersectionObserver(entries => {
-                                        let best = null, bestR = 0;
-                                        for (const e of entries) {
-                                            if (e.isIntersecting && e.intersectionRatio > bestR) {
-                                                bestR = e.intersectionRatio;
-                                                best = e.target;
-                                            }
-                                        }
-                                        if (best && document.activeElement !== pgInput) {
-                                            pgInput.value = best.dataset.page;
-                                        }
-                                    }, { root: scrollEl, threshold: [0.1, 0.5] });
-                                    pageEls.forEach(el => pageObs.observe(el));
+                                    const pageObs = loreRefBoard_trackPdfPage(scrollEl, pageEls, pgInput);
 
                                     pgInput?.addEventListener("change", ev => {
                                         const n = Math.max(1, Math.min(totalPages, parseInt(ev.target.value) || 1));
@@ -419,7 +414,7 @@ async function loreRefBoard_setupReferenceTab(app, html, tab) {
                                                 `<div class="lrb-pdf-thumb-ph" data-page="${i + 1}"><span class="lrb-pdf-thumb-num">${i + 1}</span></div>`
                                             ).join("");
 
-                                            const thumbObs = new IntersectionObserver(entries => {
+                                            const thumbObs = new (loreRefBoard_viewOf(scrollEl).IntersectionObserver)(entries => {
                                                 for (const e of entries) {
                                                     if (!e.isIntersecting) continue;
                                                     const ph = e.target;
@@ -472,14 +467,15 @@ async function loreRefBoard_setupReferenceTab(app, html, tab) {
                                                 }
                                             }, { passive: true });
 
-                                            Hooks.once("renderLoreReferenceBoardApp", () => thumbObs.disconnect());
+                                            app.onTeardown(() => thumbObs.disconnect(), gen);
                                         }
                                     }
 
-                                    Hooks.once("renderLoreReferenceBoardApp", () => {
+                                    loreRefBoard_keepPdfPlace(scrollEl, pageEls, place);
+                                    app.onTeardown(() => {
                                         renderObs.disconnect();
                                         pageObs.disconnect();
-                                    });
+                                    }, gen);
                                 } catch {
                                     contentEl.innerHTML = `<p class="lrt-ref-cell-load-fail">${LG("FileCellLoadFail")}</p>`;
                                 }
@@ -492,13 +488,15 @@ async function loreRefBoard_setupReferenceTab(app, html, tab) {
                             if (fType === "md") {
                                 const mdText = await resp.text();
                                 let html;
-                                try   { html = window.marked?.parse(mdText) ?? `<pre>${loreRefBoard_escapeHtml(mdText)}</pre>`; }
+                                try   { html = window.marked ? loreRefBoard_cleanHtml(window.marked.parse(mdText)) : `<pre>${loreRefBoard_escapeHtml(mdText)}</pre>`; }
                                 catch { html = `<pre>${loreRefBoard_escapeHtml(mdText)}</pre>`; }
                                 contentEl.innerHTML = html;
+                                loreRefBoard_bindDocLinks(contentEl);
                             } else {
                                 const text = await resp.text();
                                 contentEl.innerHTML = `<pre class="lrt-doc-txt-content">${loreRefBoard_escapeHtml(text)}</pre>`;
                             }
+                            loreRefBoard_keepScroll(contentEl, place);
                         }
                     } catch {
                         contentEl.innerHTML = `<p class="lrt-ref-cell-load-fail">${LG("FileCellLoadFail")}</p>`;
@@ -512,16 +510,21 @@ async function loreRefBoard_setupReferenceTab(app, html, tab) {
             const contentEl = pane.querySelector(`.lrt-ref-cell-content[data-cell-id="${cell.id}"]`);
             if (!contentEl) continue;
 
+            const place = app.scrollPlace(`cell-${cell.id}`);
             if (cell.docType === "JournalEntry") {
                 (async () => {
                     const pages = loreRefBoard_getJournalPages(doc);
                     const firstPage = pages[0] ?? null;
                     contentEl.innerHTML = await loreRefBoard_enrichJournalPage(firstPage, doc);
-                    await loreRefBoard_wirePageNav(contentEl, doc.uuid);
+                    await loreRefBoard_wirePageNav(contentEl, doc.uuid, place);
                 })().catch(err =>
                     console.error("[lore-reference-board] Journal cell render error:", err));
             } else if (cell.docType === "RollTable") {
-                contentEl.innerHTML = _loreRefBoard_renderRollTableHtml(doc);
+                (async () => {
+                    contentEl.innerHTML = await _loreRefBoard_renderRollTableHtml(doc);
+                    loreRefBoard_keepScroll(contentEl, place);
+                })().catch(err =>
+                    console.error("[lore-reference-board] Roll table cell render error:", err));
             }
         }
 
@@ -550,6 +553,24 @@ async function loreRefBoard_setupReferenceTab(app, html, tab) {
             const doc = docMap.get(btn.dataset.cellId);
             if (doc) btn.addEventListener("click", () => app._dealCardsDialog(doc));
         });
+        const playbackBtns = [...pane.querySelectorAll(".lrt-ref-cell-btn--playback")];
+        for (const btn of playbackBtns) {
+            const doc = docMap.get(btn.dataset.cellId);
+            if (doc) btn.addEventListener("click", () => {
+                (doc.playing ? doc.stopAll() : doc.playAll())
+                    .catch(err => console.error("[lore-reference-board] playlist playback failed:", err));
+            });
+        }
+        if (playbackBtns.length) {
+            const showPlayback = playlist => {
+                for (const btn of playbackBtns) {
+                    if (docMap.get(btn.dataset.cellId)?.id === playlist?.id) btn.innerHTML = _loreRefBoard_playbackLabel(playlist, L);
+                }
+            };
+            const onSound = sound => showPlayback(sound.parent);
+            const hooks = [["updatePlaylist", Hooks.on("updatePlaylist", showPlayback)], ["updatePlaylistSound", Hooks.on("updatePlaylistSound", onSound)]];
+            app.onTeardown(() => { for (const [name, id] of hooks) Hooks.off(name, id); }, gen);
+        }
 
         // Wire inline header buttons (Journal / RollTable cells)
         pane.querySelectorAll(".lrt-ref-hdr-btn--open").forEach(btn => {
@@ -561,7 +582,7 @@ async function loreRefBoard_setupReferenceTab(app, html, tab) {
             if (doc) btn.addEventListener("click", async () => {
                 await doc.draw?.();
                 const contentEl = pane.querySelector(`.lrt-ref-cell-content[data-cell-id="${btn.dataset.cellId}"]`);
-                if (contentEl) contentEl.innerHTML = _loreRefBoard_renderRollTableHtml(doc);
+                if (contentEl) contentEl.innerHTML = await _loreRefBoard_renderRollTableHtml(doc);
             });
         });
 
@@ -577,12 +598,12 @@ async function loreRefBoard_setupReferenceTab(app, html, tab) {
                 loreRefBoard_addRefCellDialog(app, tabId, parseInt(btn.dataset.row), parseInt(btn.dataset.col)));
         });
 
-        if (_refGrid) {
-            _refGrid.addEventListener("scroll", () => {
-                app._refGridScrollTop = _refGrid.scrollTop;
-            }, { passive: true });
-        }
     }
+
+function _loreRefBoard_playbackLabel(playlist, L) {
+    const playing = !!playlist?.playing;
+    return `<i class="fas ${playing ? "fa-stop" : "fa-play"}"></i> ${L(playing ? "BtnStop" : "BtnPlay")}`;
+}
 
 function loreRefBoard_buildSpanPickerHtml(existingCells, maxRows, excludeId = null) {
         const COLS = 4;
@@ -602,7 +623,7 @@ function loreRefBoard_buildSpanPickerHtml(existingCells, maxRows, excludeId = nu
         return html;
     }
 
-function loreRefBoard_initSpanPicker(pickerEl, sizeEl, existingCells, initialRow, initialCol, excludeId = null) {
+function loreRefBoard_initSpanPicker(pickerEl, sizeEl, existingCells, initialRow, initialCol, excludeId = null, initialRowSpan = 1, initialColSpan = 1) {
         const occupied = new Set();
         for (const c of existingCells) {
             if (c.id === excludeId) continue;
@@ -622,9 +643,12 @@ function loreRefBoard_initSpanPicker(pickerEl, sizeEl, existingCells, initialRow
         const freeCells = allCells.filter(c => !c.classList.contains("lrt-span-cell--occupied"));
 
         let anchorRow = null, anchorCol = null;
-        let sel = (!occupied.has(`${initialRow},${initialCol}`))
-            ? { row: initialRow, col: initialCol, rowSpan: 1, colSpan: 1 }
-            : null;
+        const rs = Math.max(1, initialRowSpan || 1), cs = Math.max(1, initialColSpan || 1);
+        let sel = isFreeRect(initialRow, initialCol, initialRow + rs - 1, initialCol + cs - 1)
+            ? { row: initialRow, col: initialCol, rowSpan: rs, colSpan: cs }
+            : (!occupied.has(`${initialRow},${initialCol}`))
+                ? { row: initialRow, col: initialCol, rowSpan: 1, colSpan: 1 }
+                : null;
 
         const updateLabel = () => {
             if (!sizeEl) return;
@@ -760,7 +784,7 @@ async function loreRefBoard_addRefCellDialog(app, tabId, startRow, startCol) {
             </div>
           </div>`;
 
-        const _addCellPromise = DialogV2.wait({
+        const _addCellPromise = loreRefBoard_Dialog.wait({
             window: { title: LG("AddCellTitle") },
             classes: ["lore-rb-dialog"],
             position: { width: 400 },
@@ -773,13 +797,13 @@ async function loreRefBoard_addRefCellDialog(app, tabId, startRow, startCol) {
         });
 
         loreRefBoard_afterDialogRender(() => {
-            const dz = document.getElementById(`lrt-rcd-dz-${uid}`);
-            const pickerEl = document.getElementById(`lrt-span-picker-${uid}`);
+            const dz = loreRefBoard_byId(`lrt-rcd-dz-${uid}`);
+            const pickerEl = loreRefBoard_byId(`lrt-span-picker-${uid}`);
             if (!dz || !pickerEl) return false;
 
             picker = loreRefBoard_initSpanPicker(
                 pickerEl,
-                document.getElementById(`lrt-span-size-${uid}`),
+                loreRefBoard_byId(`lrt-span-size-${uid}`),
                 initCells, startRow, startCol
             );
 
@@ -800,17 +824,17 @@ async function loreRefBoard_addRefCellDialog(app, tabId, startRow, startCol) {
                 if (!rt || !loreRefBoard_REF_DOC_CFG[rt]) { ui.notifications.warn(L("DropWarn")); return; }
                 pendingUuid = rd.uuid; pendingType = rt; pendingName = rd.name ?? null;
                 pendingFilePath = null; pendingFileType = null;
-                const fpathElDrop = document.getElementById(`lrt-rcd-fpath-${uid}`);
+                const fpathElDrop = loreRefBoard_byId(`lrt-rcd-fpath-${uid}`);
                 if (fpathElDrop) fpathElDrop.value = "";
                 const cfg = loreRefBoard_REF_DOC_CFG[rt];
                 dz.classList.add("lrt-ref-dz--linked");
-                document.getElementById(`lrt-rcd-icon-${uid}`).className = `fas ${cfg.icon} lrt-ref-dz-icon lrt-ref-dz-icon--linked`;
-                document.getElementById(`lrt-rcd-name-${uid}`).textContent = rd.name ?? "";
-                document.getElementById(`lrt-rcd-sub-${uid}`).textContent = L(cfg.badgeKey);
+                loreRefBoard_byId(`lrt-rcd-icon-${uid}`).className = `fas ${cfg.icon} lrt-ref-dz-icon lrt-ref-dz-icon--linked`;
+                loreRefBoard_byId(`lrt-rcd-name-${uid}`).textContent = rd.name ?? "";
+                loreRefBoard_byId(`lrt-rcd-sub-${uid}`).textContent = L(cfg.badgeKey);
             });
 
-            const fpathEl = document.getElementById(`lrt-rcd-fpath-${uid}`);
-            const fbrowseEl = document.getElementById(`lrt-rcd-fbrowse-${uid}`);
+            const fpathEl = loreRefBoard_byId(`lrt-rcd-fpath-${uid}`);
+            const fbrowseEl = loreRefBoard_byId(`lrt-rcd-fbrowse-${uid}`);
 
             const applyFilePath = (path) => {
                 if (!path) return;
@@ -822,9 +846,9 @@ async function loreRefBoard_addRefCellDialog(app, tabId, startRow, startCol) {
                 pendingFileType = type;
                 pendingUuid = null; pendingType = null; pendingName = null;
                 dz.classList.remove("lrt-ref-dz--linked");
-                document.getElementById(`lrt-rcd-icon-${uid}`).className = "fas fa-link lrt-ref-dz-icon";
-                document.getElementById(`lrt-rcd-name-${uid}`).textContent = LG("DropToLink");
-                document.getElementById(`lrt-rcd-sub-${uid}`).textContent = L("DropSubtext");
+                loreRefBoard_byId(`lrt-rcd-icon-${uid}`).className = "fas fa-link lrt-ref-dz-icon";
+                loreRefBoard_byId(`lrt-rcd-name-${uid}`).textContent = LG("DropToLink");
+                loreRefBoard_byId(`lrt-rcd-sub-${uid}`).textContent = L("DropSubtext");
             };
 
             fpathEl?.addEventListener("change", () => {
@@ -925,7 +949,7 @@ async function loreRefBoard_editRefCellDialog(app, tabId, cellId) {
             </div>
           </div>`;
 
-        const _editCellPromise = DialogV2.wait({
+        const _editCellPromise = loreRefBoard_Dialog.wait({
             window: { title: LG("EditCellTitle") },
             classes: ["lore-rb-dialog"],
             position: { width: 400 },
@@ -939,14 +963,14 @@ async function loreRefBoard_editRefCellDialog(app, tabId, cellId) {
         });
 
         loreRefBoard_afterDialogRender(() => {
-            const dz = document.getElementById(`lrt-rcd-dz-${uid}`);
-            const pickerEl = document.getElementById(`lrt-span-picker-${uid}`);
+            const dz = loreRefBoard_byId(`lrt-rcd-dz-${uid}`);
+            const pickerEl = loreRefBoard_byId(`lrt-span-picker-${uid}`);
             if (!dz || !pickerEl) return false;
 
             picker = loreRefBoard_initSpanPicker(
                 pickerEl,
-                document.getElementById(`lrt-span-size-${uid}`),
-                cells, cell.row, cell.col, cellId
+                loreRefBoard_byId(`lrt-span-size-${uid}`),
+                cells, cell.row, cell.col, cellId, cell.rowSpan, cell.colSpan
             );
 
             let depth = 0;
@@ -966,17 +990,17 @@ async function loreRefBoard_editRefCellDialog(app, tabId, cellId) {
                 if (!rt || !loreRefBoard_REF_DOC_CFG[rt]) { ui.notifications.warn(L("DropWarn")); return; }
                 pendingUuid = rd.uuid; pendingType = rt; pendingName = rd.name ?? null;
                 pendingFilePath = null; pendingFileType = null;
-                const fpathElDrop = document.getElementById(`lrt-rcd-fpath-${uid}`);
+                const fpathElDrop = loreRefBoard_byId(`lrt-rcd-fpath-${uid}`);
                 if (fpathElDrop) fpathElDrop.value = "";
                 const cfg = loreRefBoard_REF_DOC_CFG[rt];
                 dz.classList.add("lrt-ref-dz--linked");
-                document.getElementById(`lrt-rcd-icon-${uid}`).className = `fas ${cfg.icon} lrt-ref-dz-icon lrt-ref-dz-icon--linked`;
-                document.getElementById(`lrt-rcd-name-${uid}`).textContent = rd.name ?? "";
-                document.getElementById(`lrt-rcd-sub-${uid}`).textContent = L(cfg.badgeKey);
+                loreRefBoard_byId(`lrt-rcd-icon-${uid}`).className = `fas ${cfg.icon} lrt-ref-dz-icon lrt-ref-dz-icon--linked`;
+                loreRefBoard_byId(`lrt-rcd-name-${uid}`).textContent = rd.name ?? "";
+                loreRefBoard_byId(`lrt-rcd-sub-${uid}`).textContent = L(cfg.badgeKey);
             });
 
-            const fpathEl = document.getElementById(`lrt-rcd-fpath-${uid}`);
-            const fbrowseEl = document.getElementById(`lrt-rcd-fbrowse-${uid}`);
+            const fpathEl = loreRefBoard_byId(`lrt-rcd-fpath-${uid}`);
+            const fbrowseEl = loreRefBoard_byId(`lrt-rcd-fbrowse-${uid}`);
 
             const applyFilePath = (path) => {
                 if (!path) return;
@@ -988,9 +1012,9 @@ async function loreRefBoard_editRefCellDialog(app, tabId, cellId) {
                 pendingFileType = type;
                 pendingUuid = null; pendingType = null; pendingName = null;
                 dz.classList.remove("lrt-ref-dz--linked");
-                document.getElementById(`lrt-rcd-icon-${uid}`).className = "fas fa-link lrt-ref-dz-icon";
-                document.getElementById(`lrt-rcd-name-${uid}`).textContent = LG("DropToLink");
-                document.getElementById(`lrt-rcd-sub-${uid}`).textContent = L("DropSubtext");
+                loreRefBoard_byId(`lrt-rcd-icon-${uid}`).className = "fas fa-link lrt-ref-dz-icon";
+                loreRefBoard_byId(`lrt-rcd-name-${uid}`).textContent = LG("DropToLink");
+                loreRefBoard_byId(`lrt-rcd-sub-${uid}`).textContent = L("DropSubtext");
             };
 
             fpathEl?.addEventListener("change", () => {
@@ -1009,9 +1033,16 @@ async function loreRefBoard_editRefCellDialog(app, tabId, cellId) {
 
         if (result === "cancel") return;
 
+        const nowTabs = await loreRefBoard_loadTabs();
+        const nowTab = nowTabs.find(t => t.id === tabId);
+        if (!nowTab) { ui.notifications.warn(game.i18n.localize("lore-reference-board.Tab.Gone")); return; }
+        const nowCells = nowTab.cells ?? [];
+        const stillThere = nowCells.some(c => c.id === cellId);
+
         if (result === "delete") {
-            allTabs[tabIdx].cells = cells.filter(c => c.id !== cellId);
-            await loreRefBoard_saveTabs(allTabs);
+            if (!stillThere) return;
+            nowTab.cells = nowCells.filter(c => c.id !== cellId);
+            await loreRefBoard_saveTabs(nowTabs);
             await app.render();
             return;
         }
@@ -1020,15 +1051,16 @@ async function loreRefBoard_editRefCellDialog(app, tabId, cellId) {
             if (!pendingUuid && !pendingFilePath) return;
             const span = picker?.getSpan();
             if (!span) { ui.notifications.warn(LG("SpanNotSelected")); return; }
+            if (!stillThere) { ui.notifications.warn(LG("CellGone")); return; }
             const { row, col, rowSpan, colSpan } = span;
-            const problem = loreRefBoard_refCellCollides(cells, cellId, row, col, rowSpan, colSpan);
+            const problem = loreRefBoard_refCellCollides(nowCells, cellId, row, col, rowSpan, colSpan);
             if (problem === "overflow")  { ui.notifications.warn(LG("OverflowError"));  return; }
             if (problem === "collision") { ui.notifications.warn(LG("CollisionError")); return; }
             const updatedCell = pendingFilePath
                 ? { id: cell.id, row, col, rowSpan, colSpan, docType: "file", filePath: pendingFilePath, fileType: pendingFileType }
                 : { id: cell.id, row, col, rowSpan, colSpan, docUuid: pendingUuid, docType: pendingType, linkName: pendingName };
-            allTabs[tabIdx].cells = cells.map(c => c.id === cellId ? updatedCell : c);
-            await loreRefBoard_saveTabs(allTabs);
+            nowTab.cells = nowCells.map(c => c.id === cellId ? updatedCell : c);
+            await loreRefBoard_saveTabs(nowTabs);
             await app.render();
         }
     }

@@ -2,7 +2,7 @@
   "id": "lore-reference-board",
   "title": "GM Tools: Lore Reference Board",
   "description": "A GM aid for theater-of-the-mind campaigns: maps and pins, image galleries, reference documents, faction relationships, conversation threads, and a cast of the people in your world.",
-  "version": "2.3.2",
+  "version": "2.4.0",
   "compatibility": {
     "minimum": "12.328",
     "verified": "14"
@@ -14,21 +14,18 @@
       "flags": {}
     }
   ],
-  "scripts": [
-    "scripts/libs/marked.min.js",
-    "scripts/libs/panzoom.min.js",
-    "scripts/libs/mammoth.browser.min.js",
-    "scripts/libs/pdf.min.js"
-  ],
+  "scripts": [],
   "styles": [
     "styles/mapboard.css",
     "styles/pin-gallery.css",
     "styles/pin-image-viewer.css",
+    "styles/switchboard.css",
     "styles/pin-lore.css",
     "styles/pin-dialog.css",
     "styles/faction-board.css",
     "styles/cast.css",
-    "styles/update-checker.css"
+    "styles/update-checker.css",
+    "styles/window-states.css"
   ],
   "esmodules": [
     "scripts/compat.js",
@@ -41,6 +38,7 @@
     "scripts/journal-helpers.js",
     "scripts/faction-canvas.js",
     "scripts/faction-circles.js",
+    "scripts/faction-layout.js",
     "scripts/faction-relations.js",
     "scripts/faction-standing.js",
     "scripts/search.js",
@@ -51,16 +49,19 @@
     "scripts/lrb-tab-reference.js",
     "scripts/lrb-tab-threads.js",
     "scripts/lrb-app.js",
+    "scripts/switchboard-packs.js",
+    "scripts/switchboard.js",
+    "scripts/switchboard-ui.js",
     "scripts/pin-gallery-app.js",
     "scripts/npc-generators.js",
     "scripts/pin-apps.js",
     "scripts/import-export.js",
     "scripts/controls.js",
-    "scripts/cast-generator.js",
     "scripts/cast-card.js",
     "scripts/cast-directory-app.js",
     "scripts/update-checker.js"
   ],
+  "socket": true,
   "languages": [
     {
       "lang": "en",

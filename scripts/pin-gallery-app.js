@@ -1,11 +1,13 @@
-import { loreRefBoard_filePickerImpl } from "./compat.js";
-import { loreRefBoard_enrichJournalPage, loreRefBoard_getJournalPages, loreRefBoard_wirePageNav, loreRefBoard_resolveJournalRef } from "./journal-helpers.js";
-import { LoreRefBoardPinImageViewer } from "./pin-apps.js";
+import { loreRefBoard_Dialog, loreRefBoard_byId, loreRefBoard_filePickerImpl, loreRefBoard_isMove, loreRefBoard_openPicker, loreRefBoard_openWindow } from "./compat.js";
+import { loreRefBoard_enrichJournalPage, loreRefBoard_getJournalPages, loreRefBoard_refreshJournalPage, loreRefBoard_wirePageNav, loreRefBoard_resolveJournalRef } from "./journal-helpers.js";
+import { LoreRefBoardPinImageViewer, loreRefBoard_createTokenForImage } from "./pin-apps.js";
+import { loreRefBoard_sbClosePop, loreRefBoard_sbMountGallery, loreRefBoard_sbPopOpenFor } from "./switchboard-ui.js";
 import { loreRefBoard_setupThreadsView } from "./lrb-tab-threads.js";
-import { loreRefBoard_clearLoreForImage, loreRefBoard_clearLoreForImages, loreRefBoard_getCastLinksMap, loreRefBoard_getImageJournalMap, loreRefBoard_loadCastDataMap, loreRefBoard_loadPinsForTab, loreRefBoard_savePinsForTab } from "./storage.js";
-import { loreRefBoard_afterDialogRender, loreRefBoard_attachDialogValidation, loreRefBoard_escapeHtml, loreRefBoard_pickImagePath } from "./utils.js";
+import { loreRefBoard_clearLoreForImage, loreRefBoard_clearLoreForImages, loreRefBoard_clearImagesData, loreRefBoard_mergeThreads, loreRefBoard_getCastLinksMap, loreRefBoard_getImageJournalMap, loreRefBoard_loadCastDataMap, loreRefBoard_loadPinsForTab, loreRefBoard_sameData, loreRefBoard_savePinsForTab } from "./storage.js";
+import { loreRefBoard_afterDialogRender, loreRefBoard_attachDialogValidation, loreRefBoard_escapeHtml, loreRefBoard_keepScroll, loreRefBoard_pickImagePath } from "./utils.js";
+import { loreRefBoard_MODULE_ICON, loreRefBoard_MODULE_SCOPE } from "./module-init.js";
 
-var { ApplicationV2, HandlebarsApplicationMixin, DialogV2 } = foundry.applications.api;
+var { ApplicationV2, HandlebarsApplicationMixin } = foundry.applications.api;
 
 class LoreRefBoardPinGalleryApp extends HandlebarsApplicationMixin(ApplicationV2) {
     constructor({ pin, tabId, boardApp }, options = {}) {
@@ -15,7 +17,33 @@ class LoreRefBoardPinGalleryApp extends HandlebarsApplicationMixin(ApplicationV2
         this._boardApp = boardApp;
         this._gallery = LoreRefBoardPinGalleryApp._cloneGallery(pin);
         this._journalId = undefined;
+        this._journalPlace = {};
+        this._threadsPlace = {};
         this._updateHookId = null;
+        this._pinsHookId = null;
+        this._pinsCreateHookId = null;
+    }
+
+    async _pinsChanged() {
+        if (!this.rendered) return;
+        const pins = await loreRefBoard_loadPinsForTab(this._tabId);
+        const pin = pins.find(p => p.id === this._pin.id);
+        if (!pin) return this.close();
+        const changed = !loreRefBoard_sameData(pin.threads, this._pin.threads);
+        this._pin = pin;
+        if (changed) this._refreshThreads();
+    }
+
+    _refreshThreads() {
+        const host = this._threadsHost;
+        if (!host?.pane?.isConnected) return;
+        const field = host.pane.ownerDocument.activeElement;
+        const typing = field?.matches?.("input, textarea, select, [contenteditable='true']") && host.pane.contains(field);
+        if (typing) {
+            field.addEventListener("focusout", () => setTimeout(() => this._refreshThreads(), 0), { once: true });
+            return;
+        }
+        host.requestRender().catch(() => {});
     }
 
     static _cloneGallery(pin) {
@@ -33,7 +61,8 @@ class LoreRefBoardPinGalleryApp extends HandlebarsApplicationMixin(ApplicationV2
 
     static DEFAULT_OPTIONS = {
         id: "lore-reference-board-gallery",
-        window: { title: "lore-reference-board.Gallery.WindowTitle", resizable: true },
+        classes: ["lore-rb-window", "themed", "theme-dark"],
+        window: { title: "lore-reference-board.Gallery.WindowTitle", icon: loreRefBoard_MODULE_ICON, resizable: true },
         position: { width: 960, height: 600 },
     };
 
@@ -115,7 +144,18 @@ class LoreRefBoardPinGalleryApp extends HandlebarsApplicationMixin(ApplicationV2
         };
     }
 
+    _onDetach(from, to) {
+        super._onDetach?.(from, to);
+        this.render();
+    }
+
+    _onAttach(from, to) {
+        super._onAttach?.(from, to);
+        this.render();
+    }
+
     async _onRender(context, options) {
+        if (loreRefBoard_isMove(options)) return;
         const html = $(this.element);
 
         const pgBody = html.find(".pg-body")[0];
@@ -184,16 +224,18 @@ class LoreRefBoardPinGalleryApp extends HandlebarsApplicationMixin(ApplicationV2
 
             if (result.action === "delete") {
                 const imgCount = folder.images.length;
-                const confirmed = await DialogV2.confirm({
+                const confirmed = await loreRefBoard_Dialog.confirm({
                     classes: ["lore-rb-dialog"],
+                    position: { width: 400 },
                     window: { title: game.i18n.localize("lore-reference-board.Gallery.DeleteFolder") },
-                    content: `<p>${game.i18n.format("lore-reference-board.Gallery.DeleteFolderContent", { name: loreRefBoard_escapeHtml(folder.name), count: imgCount })}</p>`,
+                    content: game.i18n.format("lore-reference-board.Gallery.DeleteFolderContent", { name: loreRefBoard_escapeHtml(folder.name), count: imgCount }),
                     rejectClose: false,
                 });
                 if (!confirmed) return;
 
                 await loreRefBoard_clearLoreForImages(folder.images ?? []);
                 this._gallery.folders = this._gallery.folders.filter(f => f.id !== folderId);
+                await this._clearRemovedImages(folder.images ?? []);
                 await this._save();
                 await this.render();
                 return;
@@ -283,40 +325,15 @@ class LoreRefBoardPinGalleryApp extends HandlebarsApplicationMixin(ApplicationV2
             await this.render();
         });
 
-        // Remove image (right-click)
-        html.find(".pg-thumb").on("contextmenu", async ev => {
-            ev.preventDefault();
-            const src = $(ev.currentTarget).data("src");
-            const folderId = $(ev.currentTarget).closest(".pg-folder-section").data("folderid");
-            const folder = this._gallery.folders.find(f => f.id === folderId);
-            if (!folder) return;
-
-            const ok = await DialogV2.confirm({
-                classes: ["lore-rb-dialog"],
-                window: { title: game.i18n.localize("lore-reference-board.Gallery.RemoveImage") },
-                content: `<p>${game.i18n.format("lore-reference-board.Gallery.RemoveImageContent", { src: loreRefBoard_escapeHtml(src) })}</p>`,
-                rejectClose: false,
-            });
-            if (!ok) return;
-            folder.images = folder.images.filter(i => i !== src);
-            await loreRefBoard_clearLoreForImage(src);
-            await this._save();
-            await this.render();
-        });
-
         // Click thumbnail to open the custom image viewer
         html.find(".pg-thumb").on("click", ev => {
-            const src = $(ev.currentTarget).data("src");
-            const folderId = $(ev.currentTarget).closest(".pg-folder-section").data("folderid");
-            const folder = this._gallery.folders.find(f => f.id === folderId);
-            new LoreRefBoardPinImageViewer({
-                src,
-                folderName: folder?.name ?? this._gallery.name,
-                folderPath: folder?.path ?? "",
-                pinId: this._pin.id,
-                tabId: this._tabId,
-                galleryApp: this,
-            }).render(true);
+            this._openViewer(ev.currentTarget.dataset.src, $(ev.currentTarget).closest(".pg-folder-section").data("folderid"));
+        });
+        loreRefBoard_sbMountGallery(this, this.element, {
+            pinId: this._pin.id,
+            tabId: this._tabId,
+            pinName: () => this._gallery.name || this._pin.title || "",
+            imageActions: (src, folderId) => this._imageActions(src, folderId),
         });
 
         // Save Name button in header
@@ -330,7 +347,7 @@ class LoreRefBoardPinGalleryApp extends HandlebarsApplicationMixin(ApplicationV2
             html.find(".pgj-btn-edit").on("click", () => this._openPinJournalSheet());
             html.find(".pgj-btn-unlink").on("click", () => this._unlinkPinJournal());
             const contentEl = html.find(".pgj-content")[0];
-            loreRefBoard_wirePageNav(contentEl, this._journalId);
+            loreRefBoard_wirePageNav(contentEl, this._journalId, this._journalPlace);
         } else if (journalCol) {
             let dragDepth = 0;
             journalCol.addEventListener("dragenter", (ev) => {
@@ -383,12 +400,63 @@ class LoreRefBoardPinGalleryApp extends HandlebarsApplicationMixin(ApplicationV2
             const host = {
                 pane: threadsPane,
                 state: this,
+                place: this._threadsPlace,
                 load: () => this._loadPinThreads(),
-                save: (data) => this._savePinThreads(data),
+                save: (data, base) => this._savePinThreads(data, base),
             };
             host.requestRender = () => loreRefBoard_setupThreadsView(host);
+            this._threadsHost = host;
+            if (this._pinsHookId === null) {
+                const onPins = setting => {
+                    if (setting?.key === `${loreRefBoard_MODULE_SCOPE}.pins`) this._pinsChanged().catch(() => {});
+                };
+                this._pinsHookId = Hooks.on("updateSetting", onPins);
+                this._pinsCreateHookId = Hooks.on("createSetting", onPins);
+            }
             await loreRefBoard_setupThreadsView(host);
         }
+    }
+
+    _openViewer(src, folderId) {
+        const folder = this._gallery.folders.find(f => f.id === folderId);
+        loreRefBoard_openWindow(new LoreRefBoardPinImageViewer({
+            src,
+            folderName: folder?.name ?? this._gallery.name,
+            folderPath: folder?.path ?? "",
+            pinId: this._pin.id,
+            tabId: this._tabId,
+        }));
+    }
+
+    async _removeImage(src, folderId) {
+        const folder = this._gallery.folders.find(f => f.id === folderId);
+        if (!folder) return;
+        const ok = await loreRefBoard_Dialog.confirm({
+            classes: ["lore-rb-dialog"],
+            position: { width: 400 },
+            window: { title: game.i18n.localize("lore-reference-board.Gallery.RemoveImage") },
+            content: game.i18n.format("lore-reference-board.Gallery.RemoveImageContent", { src: loreRefBoard_escapeHtml(src) }),
+            rejectClose: false,
+        });
+        if (!ok) return;
+        folder.images = folder.images.filter(i => i !== src);
+        await loreRefBoard_clearLoreForImage(src);
+        await this._clearRemovedImages([src]);
+        await this._save();
+        await this.render();
+    }
+
+    async _clearRemovedImages(srcs) {
+        const left = new Set(this._gallery.folders.flatMap(f => f.images ?? []));
+        await loreRefBoard_clearImagesData(this._pin.id, [...new Set(srcs)].filter(src => !left.has(src)));
+    }
+
+    _imageActions(src, folderId) {
+        return [
+            { id: "open", icon: "fa-image", label: game.i18n.localize("lore-reference-board.Switchboard.Menu.OpenImage"), run: () => this._openViewer(src, folderId) },
+            { id: "token", icon: "fa-user-circle", label: game.i18n.localize("lore-reference-board.ImageViewer.BtnToken"), run: () => loreRefBoard_createTokenForImage({ pinId: this._pin.id, src }) },
+            { id: "remove", icon: "fa-trash", label: game.i18n.localize("lore-reference-board.Gallery.RemoveImage"), danger: true, run: () => this._removeImage(src, folderId) },
+        ];
     }
 
     async _save() {
@@ -416,16 +484,13 @@ class LoreRefBoardPinGalleryApp extends HandlebarsApplicationMixin(ApplicationV2
         };
     }
 
-    async _savePinThreads(data) {
+    async _savePinThreads(data, base = null) {
         const pins = await loreRefBoard_loadPinsForTab(this._tabId);
         const idx = pins.findIndex(p => p.id === this._pin.id);
         if (idx === -1) return;
-        pins[idx].threads = {
-            groups: Array.isArray(data?.groups) ? data.groups : [],
-            rows: Array.isArray(data?.rows) ? data.rows : [],
-        };
-        await loreRefBoard_savePinsForTab(this._tabId, pins);
+        pins[idx].threads = loreRefBoard_mergeThreads(base, data, pins[idx].threads ?? null);
         this._pin = pins[idx];
+        await loreRefBoard_savePinsForTab(this._tabId, pins);
     }
 
     // Pin journal pane helpers
@@ -487,7 +552,7 @@ class LoreRefBoardPinGalleryApp extends HandlebarsApplicationMixin(ApplicationV2
 
         let chosenName;
         try {
-            chosenName = await DialogV2.wait({
+            chosenName = await loreRefBoard_Dialog.wait({
                 window: { title: game.i18n.localize("lore-reference-board.Lore.NameEntryTitle") },
                 classes: ["lore-rb-dialog"],
                 content: `<form>
@@ -540,10 +605,11 @@ class LoreRefBoardPinGalleryApp extends HandlebarsApplicationMixin(ApplicationV2
     }
 
     async _unlinkPinJournal() {
-        const confirmed = await DialogV2.confirm({
+        const confirmed = await loreRefBoard_Dialog.confirm({
             classes: ["lore-rb-dialog"],
+            position: { width: 400 },
             window: { title: game.i18n.localize("lore-reference-board.Lore.UnlinkTitle") },
-            content: `<p>${game.i18n.localize("lore-reference-board.Pin.UnlinkPinContent")}</p>`,
+            content: game.i18n.localize("lore-reference-board.Pin.UnlinkPinContent"),
             rejectClose: false,
         });
         if (!confirmed) return;
@@ -560,8 +626,9 @@ class LoreRefBoardPinGalleryApp extends HandlebarsApplicationMixin(ApplicationV2
         const entry = await loreRefBoard_resolveJournalRef(this._journalId);
         if (!entry) return;
         const watchedUuid = entry.uuid;
-        this._updateHookId = Hooks.on("updateJournalEntryPage", (page) => {
-            if (page.parent?.uuid === watchedUuid) this.render();
+        this._updateHookId = Hooks.on("updateJournalEntryPage", (page, changes) => {
+            if (page.parent?.uuid !== watchedUuid) return;
+            if (!loreRefBoard_refreshJournalPage(this.element?.querySelector(".pgj-content"), page, changes)) this.render();
         });
     }
 
@@ -569,6 +636,18 @@ class LoreRefBoardPinGalleryApp extends HandlebarsApplicationMixin(ApplicationV2
         if (this._updateHookId !== null) {
             Hooks.off("updateJournalEntryPage", this._updateHookId);
             this._updateHookId = null;
+        }
+        if (this._pinsHookId !== null) {
+            Hooks.off("updateSetting", this._pinsHookId);
+            Hooks.off("createSetting", this._pinsCreateHookId);
+            this._pinsHookId = null;
+            this._pinsCreateHookId = null;
+        }
+        this._threadsHost = null;
+        if (loreRefBoard_sbPopOpenFor({ kind: "pin", tabId: this._tabId, pinId: this._pin.id })) loreRefBoard_sbClosePop();
+        if (this._threadsOutsideClickHandler) {
+            this._threadsOutsidePage?.removeEventListener("click", this._threadsOutsideClickHandler, true);
+            this._threadsOutsideClickHandler = null;
         }
         return super.close(options);
     }
@@ -592,7 +671,7 @@ class LoreRefBoardPinGalleryApp extends HandlebarsApplicationMixin(ApplicationV2
                 if (!resolved) resolve(null);
                 return origClose(...args);
             };
-            fp.render(true);
+            loreRefBoard_openPicker(fp);
         });
     }
 
@@ -600,7 +679,7 @@ class LoreRefBoardPinGalleryApp extends HandlebarsApplicationMixin(ApplicationV2
         const uid = foundry.utils.randomID();
         const inputId = `pg-rename-${uid}`;
 
-        const waitPromise = DialogV2.wait({
+        const waitPromise = loreRefBoard_Dialog.wait({
             window: { title: game.i18n.localize("lore-reference-board.Gallery.EditFolder") },
             classes: ["lore-rb-dialog"],
             position: { width: 380 },
@@ -641,7 +720,7 @@ class LoreRefBoardPinGalleryApp extends HandlebarsApplicationMixin(ApplicationV2
         const browseBtnId = `pg-fp-browse-${uid}`;
         let currentSource = defaultSource;
 
-        const waitPromise = DialogV2.wait({
+        const waitPromise = loreRefBoard_Dialog.wait({
             window: { title: game.i18n.localize("lore-reference-board.Gallery.FolderPath") },
             classes: ["lore-rb-dialog"],
             position: { width: 440 },
@@ -656,9 +735,7 @@ class LoreRefBoardPinGalleryApp extends HandlebarsApplicationMixin(ApplicationV2
                                    style="flex:1;min-width:0;box-sizing:border-box"
                                    placeholder="${game.i18n.localize("lore-reference-board.Gallery.FolderPathPlaceholder")}" />
                             <button type="button" id="${browseBtnId}"
-                                style="width:auto;padding:4px 10px;background:#3a3a3a;border:1px solid #555;
-                                       border-radius:4px;color:#ccc;cursor:pointer;
-                                       white-space:nowrap;flex-shrink:0;font-size:12px;display:inline-flex;align-items:center">
+                                style="width:auto;white-space:nowrap;flex-shrink:0;display:inline-flex;align-items:center">
                                 ${game.i18n.localize("lore-reference-board.Common.Browse")}
                             </button>
                         </div>
@@ -684,10 +761,10 @@ class LoreRefBoardPinGalleryApp extends HandlebarsApplicationMixin(ApplicationV2
 
         // Attach the folder picker to the Browse button.
         loreRefBoard_afterDialogRender(() => {
-            const btn = document.getElementById(browseBtnId);
+            const btn = loreRefBoard_byId(browseBtnId);
             if (!btn) return false;
             btn.addEventListener("click", async () => {
-                const pathInput = document.getElementById(inputId);
+                const pathInput = loreRefBoard_byId(inputId);
                 const picked = await LoreRefBoardPinGalleryApp._pickFolder(
                     pathInput?.value ?? "", currentSource
                 );
@@ -709,7 +786,7 @@ class LoreRefBoardPinGalleryApp extends HandlebarsApplicationMixin(ApplicationV2
         const uid = foundry.utils.randomID();
         const inputId = `pg-prompt-${uid}`;
 
-        const waitPromise = DialogV2.wait({
+        const waitPromise = loreRefBoard_Dialog.wait({
             window: { title },
             classes: ["lore-rb-dialog"],
             position: { width: 380 },

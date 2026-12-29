@@ -23,8 +23,8 @@
     display: flex;
     flex-direction: column;
     height: 100%;
-    background: #2a2a2a;
-    color: #ddd;
+    background: var(--lrb-bg-3, #252830);
+    color: var(--lrb-text, #cfd2da);
     font-family: inherit;
 }
 
@@ -32,9 +32,9 @@
 .piv-location-bar {
     padding: 5px 16px;
     font-size: 11px;
-    color: #888;
-    background: #1e1e1e;
-    border-bottom: 1px solid #3a3a3a;
+    color: var(--lrb-text-muted, #a0a3ae);
+    background: var(--lrb-bg, #0f0e11);
+    border-bottom: 1px solid var(--lrb-border, #333743);
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
@@ -46,33 +46,37 @@
     display: flex;
     justify-content: flex-end;
     padding: 6px 16px;
-    background: #1e1e1e;
-    border-bottom: 1px solid #3a3a3a;
+    background: var(--lrb-bg, #0f0e11);
+    border-bottom: 1px solid var(--lrb-border, #333743);
     flex-shrink: 0;
 }
 
-.piv-cast-toggle {
+.application .piv-cast-toggle {
     padding: 4px 10px;
-    background: #2a2a2a;
-    border: 1px solid #4a4a4a;
+    background: rgba(0, 0, 0, 0.32);
+    border: 1px solid var(--lrb-gold, #9f9275);
     border-radius: 3px;
-    color: #ccc;
+    color: var(--lrb-text, #cfd2da);
     font-size: 11px;
     cursor: pointer;
     display: inline-flex;
     align-items: center;
     gap: 5px;
+    font-weight: 600;
+    letter-spacing: 0.07em;
+    text-transform: uppercase;
 }
 
-.piv-cast-toggle:hover {
-    background: #4a4a4a;
-    color: #fff;
+.application .piv-cast-toggle:hover:where(:not(:disabled)) {
+    background: rgba(0, 0, 0, 0.32);
+    color: var(--lrb-strong, #f4f1ea);
+    border-color: var(--lrb-gold-hi, #e3ce9e);
 }
 
-.piv-cast-toggle.active {
-    background: #4a2a3a;
-    border-color: #d6588a;
-    color: #f0a9c4;
+.application .piv-cast-toggle.active {
+    background: var(--lrb-gold-hi, #e3ce9e);
+    border-color: var(--lrb-gold-hi, #e3ce9e);
+    color: var(--lrb-ink, #191813);
 }
 
 /* left column plus right cast panel */
@@ -99,8 +103,8 @@
     flex-direction: column;
     min-height: 0;
     overflow-y: auto;
-    border-left: 1px solid #3a3a3a;
-    background: #232025;
+    border-left: 1px solid var(--lrb-border, #333743);
+    background: var(--lrb-bg-2, #15141a);
 }
 
 /* Cast card host styled separately */
@@ -116,7 +120,7 @@
     justify-content: center;
     padding: 16px;
     overflow: hidden;
-    background: #1a1a1a;
+    background: var(--lrb-well, #17181d);
 }
 
 .piv-preview {
@@ -137,8 +141,8 @@
 .piv-meta {
     flex: 0 0 auto;
     padding: 10px 16px;
-    background: #252525;
-    border-top: 1px solid #3a3a3a;
+    background: var(--lrb-bg-2, #15141a);
+    border-top: 1px solid var(--lrb-border, #333743);
 }
 
 .piv-meta-row {
@@ -151,13 +155,13 @@
 
 .piv-meta-label {
     font-weight: bold;
-    color: #999;
+    color: var(--lrb-text-muted, #a0a3ae);
     white-space: nowrap;
     flex-shrink: 0;
 }
 
 .piv-meta-value {
-    color: #ddd;
+    color: var(--lrb-text, #cfd2da);
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
@@ -170,18 +174,18 @@
     flex-wrap: wrap;
     gap: 6px;
     padding: 8px 12px;
-    background: #1e1e1e;
-    border-top: 1px solid #444;
+    background: var(--lrb-bg, #0f0e11);
+    border-top: 1px solid var(--lrb-border-strong, #434857);
 }
 
 .application .piv-btn {
-    flex: 1 1 80px;
+    flex: 1 0 auto;
     min-width: 0;
     padding: 7px 6px;
-    background: #3a3a3a;
-    border: 1px solid #555;
-    border-radius: 4px;
-    color: #ccc;
+    background: rgba(0, 0, 0, 0.32);
+    border: 1px solid var(--lrb-gold, #9f9275);
+    border-radius: 3px;
+    color: var(--lrb-text, #cfd2da);
     font-size: 12px;
     cursor: pointer;
     display: flex;
@@ -190,39 +194,44 @@
     gap: 5px;
     transition: background 0.15s, color 0.15s;
     white-space: nowrap;
+    font-weight: 600;
+    letter-spacing: 0.07em;
+    text-transform: uppercase;
 }
 
-.application .piv-btn:hover {
-    background: #4a4a4a;
-    color: #fff;
+.application .piv-btn:hover:where(:not(:disabled)) {
+    background: rgba(0, 0, 0, 0.32);
+    color: var(--lrb-strong, #f4f1ea);
+    border-color: var(--lrb-gold-hi, #e3ce9e);
+    box-shadow: 0 0 6px #9f9275;
 }
 
 .application .piv-btn-token {
-    background: #2a3a4a;
-    border-color: #3a5a7a;
-    color: #9bd;
+    background: rgba(0, 0, 0, 0.32);
+    border-color: var(--lrb-gold, #9f9275);
+    color: var(--lrb-text, #cfd2da);
 }
 
-.application .piv-btn-token:hover {
-    background: #3a4a5a;
+.application .piv-btn-token:hover:where(:not(:disabled)) {
+    background: rgba(0, 0, 0, 0.32);
 }
 
 .application .piv-btn-scene {
-    background: #3a2a4a;
-    border-color: #5a3a7a;
-    color: #b9d;
+    background: rgba(0, 0, 0, 0.32);
+    border-color: var(--lrb-gold, #9f9275);
+    color: var(--lrb-text, #cfd2da);
 }
 
-.application .piv-btn-scene:hover {
-    background: #4a3a5a;
+.application .piv-btn-scene:hover:where(:not(:disabled)) {
+    background: rgba(0, 0, 0, 0.32);
 }
 
 /* Right-click context menu */
 .piv-ctx-menu {
     position: fixed;
     z-index: 99999;
-    background: #1a1a1a;
-    border: 1px solid #555;
+    background: var(--lrb-well, #17181d);
+    border: 1px solid var(--lrb-border-strong, #434857);
     border-radius: 4px;
     list-style: none;
     padding: 4px 0;
@@ -234,7 +243,7 @@
 .piv-ctx-menu li {
     padding: 8px 14px;
     cursor: pointer;
-    color: #ddd;
+    color: var(--lrb-text, #cfd2da);
     font-size: 13px;
     display: flex;
     align-items: center;
@@ -243,23 +252,23 @@
 }
 
 .piv-ctx-menu li:hover {
-    background: #333;
-    color: #fff;
+    background: var(--lrb-bg-4, #2d313b);
+    color: var(--lrb-strong, #f4f1ea);
 }
 
 .piv-ctx-menu li i {
     width: 14px;
     text-align: center;
-    color: #aaa;
+    color: var(--lrb-text-muted, #a0a3ae);
 }
 
 .piv-ctx-menu li:hover i {
-    color: #ccc;
+    color: var(--lrb-text, #cfd2da);
 }
 
 .piv-ctx-divider {
     height: 1px !important;
-    background: #444 !important;
+    background: var(--lrb-border-strong, #434857) !important;
     padding: 0 !important;
     margin: 3px 0 !important;
     cursor: default !important;
